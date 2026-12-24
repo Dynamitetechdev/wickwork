@@ -3,7 +3,9 @@ import { memo, useEffect, useRef } from 'react';
 import { useQuote } from '@/lib/feed';
 import { useSession, useSettings } from '@/lib/store';
 import { GROUPS, fmt, getSymbol } from '@/lib/symbols';
+import type { ChartEngine } from '@/lib/engine';
 import Icon from './Icon';
+import Objects from './Objects';
 
 /** Each row listens to its own symbol, so a tick re-renders one row and nothing else. */
 const Row = memo(function Row({ id, active }: { id: string; active: boolean }) {
@@ -40,11 +42,13 @@ function Details({ id }: { id: string }) {
   );
 }
 
-export default function Watchlist() {
-  const list = useSettings((s) => s.watchlist), symbol = useSettings((s) => s.symbol);
+export default function Watchlist({ engine }: { engine: ChartEngine | null }) {
+  const list = useSettings((s) => s.watchlist), symbol = useSettings((s) => s.symbol), side = useSettings((s) => s.side), set = useSettings((s) => s.set);
+  const tabs = <div className="seg" role="group" aria-label="Side panel">{([['watch', 'Watchlist'], ['objects', 'Objects']] as const).map(([k, name]) => <button key={k} aria-pressed={side === k} onClick={() => set({ side: k })}>{name}</button>)}</div>;
+  if (side === 'objects') return <aside className="watch" aria-label="Objects"><header>{tabs}</header>{engine && <Objects engine={engine} />}</aside>;
   return (
     <aside className="watch" aria-label="Watchlist">
-      <header><h2>Watchlist</h2>
+      <header>{tabs}
         <button className="icon" title="Add a symbol" aria-label="Add a symbol" onClick={() => useSession.getState().set({ dialog: 'symbol' })}><Icon name="plus" /></button>
       </header>
       <div className="cols"><span>Symbol</span><span>Last</span><span>Chg</span><span>Chg%</span></div>

@@ -108,7 +108,8 @@ function Practice({ engine }: Props) {
 }
 
 function Alerts() {
-  const alerts = useSettings((s) => s.alerts), symbol = useSettings((s) => s.symbol), set = useSettings((s) => s.set);
+  const saved = useSettings((s) => s.alerts), drawings = useSettings((s) => s.drawings), symbol = useSettings((s) => s.symbol), set = useSettings((s) => s.set);
+  const alerts = saved.filter((a) => !a.drawing || drawings[a.symbol]?.some((d) => d.id === a.drawing));
   const has = !!useQuote(symbol), digits = getSymbol(symbol).digits;
   const [price, setPrice] = useState(''), [dir, setDir] = useState<Alert['when']>('cross'), [note, setNote] = useState('');
   useEffect(() => { const p = lastPrice(symbol); setPrice(p === null ? '' : p.toFixed(digits)); }, [symbol, has, digits]);
@@ -117,7 +118,7 @@ function Alerts() {
     if (!ok) return;
     const last = lastPrice(symbol);
     if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
-    set({ alerts: [{ id: uid(), symbol, price: value, when: dir, note: note.trim(), side: last === null || last === value ? null : last > value ? 'above' : 'below', firedAt: null }, ...alerts] });
+    set({ alerts: [{ id: uid(), symbol, price: value, when: dir, note: note.trim(), side: last === null || last === value ? null : last > value ? 'above' : 'below', firedAt: null }, ...saved] });
     setNote('');
   };
   return <div className="bt">
@@ -130,9 +131,9 @@ function Alerts() {
     </form>
     <ul className="alerts">
       {alerts.map((a) => <li key={a.id} className={a.firedAt ? 'fired' : ''}>
-        <button className="pick" onClick={() => set({ symbol: a.symbol })}><b>{a.symbol}</b><span>{{ cross: 'crosses', above: 'crosses above', below: 'crosses below' }[a.when]} {fmt(a.price, getSymbol(a.symbol).digits)}{a.note && `, ${a.note}`}</span></button>
-        {a.firedAt ? <><small>Fired {when(a.firedAt / 1000)} UTC</small><button className="btn small" onClick={() => set({ alerts: alerts.map((x) => (x.id === a.id ? { ...x, firedAt: null, side: null } : x)) })}>Re-arm</button></> : <small>Waiting</small>}
-        <button className="icon" aria-label="Delete alert" onClick={() => set({ alerts: alerts.filter((x) => x.id !== a.id) })}><Icon name="trash" size={16} /></button>
+        <button className="pick" onClick={() => set({ symbol: a.symbol })}><b>{a.symbol}</b><span>{a.drawing ? `touches ${a.note}` : <>{{ cross: 'crosses', above: 'crosses above', below: 'crosses below' }[a.when]} {fmt(a.price, getSymbol(a.symbol).digits)}{a.note && `, ${a.note}`}</>}</span></button>
+        {a.firedAt ? <><small>Fired {when(a.firedAt / 1000)} UTC</small><button className="btn small" onClick={() => set({ alerts: saved.map((x) => (x.id === a.id ? { ...x, firedAt: null, side: null } : x)) })}>Re-arm</button></> : <small>Waiting</small>}
+        <button className="icon" aria-label="Delete alert" onClick={() => set({ alerts: saved.filter((x) => x.id !== a.id) })}><Icon name="trash" size={16} /></button>
       </li>)}
       {!alerts.length && <li className="empty">No alerts yet.</li>}
     </ul>
@@ -140,7 +141,7 @@ function Alerts() {
 }
 
 export default function Panel({ engine }: Props) {
-  const panel = useSession((s) => s.panel), set = useSession((s) => s.set), waiting = useSettings((s) => s.alerts.filter((a) => !a.firedAt).length);
+  const panel = useSession((s) => s.panel), set = useSession((s) => s.set), waiting = useSettings((s) => s.alerts.filter((a) => !a.firedAt && (!a.drawing || s.drawings[a.symbol]?.some((d) => d.id === a.drawing))).length);
   const tabs = [['backtest', 'Backtest'], ['trades', 'Practice trades'], ['alerts', waiting ? `Alerts (${waiting})` : 'Alerts']] as const;
   return <section className={panel ? 'panel open' : 'panel'}>
     <nav>{tabs.map(([k, name]) => <button key={k} aria-expanded={panel === k} className={panel === k ? 'on' : ''} onClick={() => set({ panel: panel === k ? null : k })}>{name}</button>)}</nav>

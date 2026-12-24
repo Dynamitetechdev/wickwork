@@ -17,7 +17,25 @@ Add symbols in `lib/symbols.ts`. Drawings, alerts and layout are saved in the br
 
 ## Keys
 
-`/` symbols, `Space` play/pause replay, `←` `→` step, `⌘Z` undo drawing, `⌫` delete selected, `Esc` cancel. Tool shortcuts are in the toolbar tooltips.
+`/` symbols, `Space` play/pause replay, `←` `→` step, `⌘Z` / `⇧⌘Z` undo and redo drawing, `⌘D` duplicate, `Enter` open the selected drawing's settings or text, `⌫` delete selected, `P` path, `E` eraser, `Esc` cancel. Tool shortcuts are in the toolbar tooltips.
+
+## Drawing tools
+
+The left toolbar groups the tools; the small arrow beside each button opens the rest of its group. A path takes as many points as you like: finish with a double-click, `Enter` or `Esc`, and take back a point with `⌫`.
+
+`lib/tools.ts` lists every tool, and `shapesOf` in `lib/drawings.ts` describes each one's geometry once, for both painting and clicking. Add a tool in those two places plus an icon.
+
+**Smart money** has ready-made markings in the toolbar and automatic ones from the top bar. Detection (`lib/smc.ts`) reads closed candles only and is tested against looking ahead.
+
+## Working with drawings
+
+Click selects, drag moves, handles reshape. Double-click opens settings (style, coordinates, visibility), or the text of a note. Right-click, or a long press on touch, opens a menu that fits the drawing. `Shift`-click adds to the selection and `Shift`-drag on empty chart draws a selection box. `⌘C` / `⌘V` also work across symbols. Arrow keys nudge, ten times as far with `Shift`; left and right step the replay instead while one is running. The Objects tab beside the watchlist lists everything on the chart.
+
+All of this lives in `lib/interaction.ts`. The engine only converts between pixels, times and prices for it.
+
+## Drawing templates
+
+Select a drawing, open **Templates** and name it to save its colour, line, fill and text. While a tool is active, "Draw with" picks the template it uses, and the choice is remembered. Line tools share one set of templates; rectangles, Fibonacci, brush and text have their own. Starter templates are in `lib/styles.ts`.
 
 ## Structure
 

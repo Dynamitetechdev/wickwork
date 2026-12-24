@@ -5,25 +5,24 @@ import {
 } from 'lightweight-charts';
 import { closedCount, lowerBound } from './bars.ts';
 import { barExit, closePosition, openPosition } from './backtest.ts';
-import { CLICKS, handles, hitBody, paint, type XY } from './drawings.ts';
+import type { Env, XY } from './drawings.ts';
 import { fetchBars, followBars } from './feed.ts';
 import { INDICATORS, atr, compute, type Indicator, type Series } from './indicators.ts';
-import { freshPaper, uid, useSession, useSettings, type Paper } from './store.ts';
+import { DrawingController } from './interaction.ts';
+import { detect, type Smc } from './smc.ts';
+import { paintSmc } from './smcPaint.ts';
+import { freshPaper, useSession, useSettings, type Paper, type Pointer } from './store.ts';
 import { getSymbol } from './symbols.ts';
-import { C, DRAW_COLORS, FONT, alpha, ink } from './theme.ts';
+import { C, FONT, alpha, ink } from './theme.ts';
 import { TF_SECONDS, type Bar, type ChartStyle, type Drawing, type Point, type Side, type Timeframe, type Trade } from './types.ts';
 
 export type Legend = { bar: Bar; prev: Bar | null; values: Map<string, (number | null)[]> };
 type Level = { id: string; price: number; color: string; title: string; onMove?: (p: number) => void };
-type Drag =
-  | { kind: 'create'; d: Drawing; from: XY; moved: boolean }
-  | { kind: 'brush'; d: Drawing }
-  | { kind: 'place'; d: Drawing }
-  | { kind: 'move'; d: Drawing; from: XY; idx: number[]; ys: number[]; handle: number; moved: boolean }
-  | { kind: 'level'; id: string; price: number };
 type Plot = { ind: Indicator; series: ISeriesApi<any>[]; data: Series[] };
 
 const MAX_BARS = 20000;
+/** Smart money detection reads this many of the latest bars. */
+const SMC_BARS = 3000;
 const ses = useSession, cfg = useSettings;
 const ts = (t: number) => t as UTCTimestamp;
 
@@ -32,10 +31,12 @@ export class ChartEngine {
   private main!: ISeriesApi<any>;
   private markers!: ISeriesMarkersPluginApi<Time>;
   private plots: Plot[] = [];
-  private all: Bar[] = [];
-  private shown = 0;
-  private symbol = '';
-  private tf: Timeframe = '1h';
+  /** Everything that can be done to a drawing. */
+  readonly draw = new DrawingController(this);
+  all: Bar[] = [];
+  shown = 0;
+  symbol = '';
+  tf: Timeframe = '1h';
   private style: ChartStyle = 'candles';
   private token = 0;
   private stopFeed: (() => void) | null = null;
@@ -51,19 +52,14 @@ export class ChartEngine {
   private plotTimer: ReturnType<typeof setTimeout> | undefined;
   private playTimer: ReturnType<typeof setInterval> | undefined;
   private requestPaint: () => void = () => {};
-  private drag: Drag | null = null;
-  private draft: Drawing | null = null;
-  private measure: Drawing | null = null;
-  private hover: string | null = null;
-  private pointer: XY | null = null;
-  private undo: Drawing[][] = [];
+  private smc: { key: string; shift: number; found: Smc } | null = null;
   private levels: Level[] = [];
   private lines = new Map<string, IPriceLine>();
   private testTrades: Trade[] = [];
   private paperLog: { t: number; paper: Paper }[] = [];
   private off: (() => void)[] = [];
 
-  constructor(private el: HTMLElement, private onLegend: (l: Legend | null) => void) {
+  constructor(readonly el: HTMLElement, private onLegend: (l: Legend | null) => void) {
     this.chart = createChart(el, {
       autoSize: true, layout: { fontFamily: FONT, fontSize: 12 }, crosshair: { mode: CrosshairMode.Normal },
       timeScale: { timeVisible: true, rightOffset: 8, minBarSpacing: 0.4 }, kineticScroll: { mouse: true, touch: true },
@@ -81,11 +77,12 @@ export class ChartEngine {
     };
     on('pointerdown', () => { this.pressed = true; });
     for (const k of ['pointerup', 'pointercancel'] as const) on(k, () => { this.pressed = false; }, window);
-    on('pointerdown', this.down); on('pointermove', this.move, window); on('pointerup', this.up, window);
+    const { draw } = this;
+    on('pointerdown', draw.down); on('pointermove', draw.move, window); on('pointerup', draw.up, window); on('pointercancel', draw.up, window);
     // While we own the gesture the chart must not pan underneath it.
-    const block = (e: Event) => { if (this.drag) e.stopPropagation(); };
+    const block = (e: Event) => { if (draw.drag) e.stopPropagation(); };
     on('mousedown', block); on('touchstart', block); on('touchmove', block);
-    on('pointerleave', () => { this.pointer = null; this.requestPaint(); });
+    on('dblclick', draw.doubleClick); on('contextmenu', draw.menu); on('pointerleave', draw.leave);
   }
 
   destroy() {
@@ -102,12 +99,12 @@ export class ChartEngine {
     this.stopFeed?.(); this.stopFeed = null;
     if (changed) {
       if (replay !== 'off') this.exitReplay(false);
-      this.undo = [];
+      this.draw.reset();
     } else this.pause();
     const keep = !changed && replay === 'on' ? cutoff : 0;
     this.setTests([]);
-    this.draft = this.measure = null; this.drag = null;
-    ses.getState().set({ status: 'loading', error: '', selected: null, live: false, notice: '' });
+    this.draw.cancel();
+    ses.getState().set({ status: 'loading', error: '', selected: [], menu: null, live: false, notice: '' });
     try {
       const bars = await fetchBars(symbol, tf);
       if (token !== this.token) return;
@@ -219,7 +216,7 @@ export class ChartEngine {
       this.main.update(this.point(this.all[this.all.length - 1]));
       if (now - this.lastPlots > 250) { this.lastPlots = now; this.refreshPlotTail(); }
       else if (!this.plotTimer) this.plotTimer = setTimeout(() => { this.plotTimer = undefined; this.lastPlots = 0; this.schedule(); }, 260);
-      if (!this.pointer) this.emitLegend(null);
+      if (!this.draw.pointer) this.emitLegend(null);
     });
   }
 
@@ -407,7 +404,7 @@ export class ChartEngine {
 
   syncLevels() {
     const { alerts } = cfg.getState(), { paper, replay } = ses.getState();
-    const next: Level[] = alerts.filter((a) => a.symbol === this.symbol && !a.firedAt).map((a) => ({
+    const next: Level[] = alerts.filter((a) => a.symbol === this.symbol && !a.firedAt && !a.drawing).map((a) => ({
       id: a.id, price: a.price, color: C.accent, title: a.note || 'Alert',
       onMove: (price) => cfg.getState().set({ alerts: cfg.getState().alerts.map((x) => (x.id === a.id ? { ...x, price, side: null } : x)) }),
     }));
@@ -458,7 +455,7 @@ export class ChartEngine {
 
   pickReplay() {
     this.pause();
-    ses.getState().set({ replay: 'pick', tool: null, selected: null });
+    ses.getState().set({ replay: 'pick', tool: null, selected: [] });
     this.shown = this.all.length; this.setTests([]); this.renderAll();
   }
 
@@ -500,7 +497,7 @@ export class ChartEngine {
       ses.getState().set({ cutoff, atEnd: false, paper: this.paperLog[this.paperLog.length - 1]?.paper ?? freshPaper() });
       this.syncLevels(); this.syncMarkers();
     }
-    if (!this.pointer) this.emitLegend(null);
+    if (!this.draw.pointer) this.emitLegend(null);
     return true;
   }
 
@@ -562,14 +559,14 @@ export class ChartEngine {
 
   // ---------- coordinates ----------
 
-  private indexOf(t: number) {
+  indexOf(t: number) {
     const a = this.all, n = a.length, step = TF_SECONDS[this.tf];
     if (t >= a[n - 1].time) return n - 1 + (t - a[n - 1].time) / step;
     if (t <= a[0].time) return (t - a[0].time) / step;
     const i = lowerBound(a, t);
     return a[i].time === t ? i : i - 1 + (t - a[i - 1].time) / (a[i].time - a[i - 1].time);
   }
-  private timeOf(i: number) {
+  timeOf(i: number) {
     const a = this.all, n = a.length, step = TF_SECONDS[this.tf];
     if (i >= n) return a[n - 1].time + (i - n + 1) * step;
     if (i < 0) return a[0].time + i * step;
@@ -580,12 +577,12 @@ export class ChartEngine {
     const a = s.logicalToCoordinate(f as any) ?? 0;
     return i === f ? a : a + ((s.logicalToCoordinate((f + 1) as any) ?? 0) - a) * (i - f);
   }
-  private xy(d: Drawing): XY[] | null {
+  xy(d: Drawing): XY[] | null {
     if (!this.all.length) return null;
     const q = d.pts.map((p) => ({ x: this.xOf(p.t), y: this.main.priceToCoordinate(p.p) as number }));
     return q.some((p) => p.y === null) ? null : q;
   }
-  private pointAt(p: XY, magnet = cfg.getState().magnet): Point | null {
+  pointAt(p: XY, magnet = cfg.getState().magnet): Point | null {
     const i = this.chart.timeScale().coordinateToLogical(p.x) as number | null;
     let price = this.main.coordinateToPrice(p.y) as number | null;
     if (i === null || price === null) return null;
@@ -602,179 +599,63 @@ export class ChartEngine {
 
   private paintOverlay(ctx: CanvasRenderingContext2D, w: number, h: number) {
     if (!this.all.length) return;
-    const digits = getSymbol(this.symbol).digits, sel = ses.getState().selected;
-    const moving = this.drag?.kind === 'move' ? this.drag.d : null;
-    const list = [...this.drawings().map((d) => (moving?.id === d.id ? moving : d)), this.draft, this.measure];
-    for (const d of list) {
-      if (!d) continue;
-      const q = this.xy(d);
-      if (q) paint(ctx, d, q, w, h, digits, d.id === sel || d.id === this.hover || d === this.draft,
-        d.tool === 'measure' ? Math.round(this.indexOf(d.pts[1].t) - this.indexOf(d.pts[0].t)) : 0);
-    }
-    if (ses.getState().replay === 'pick' && this.pointer) {
-      const x = this.pointer.x;
+    const env = this.env(w, h), { smc } = cfg.getState(), { pointer } = this.draw;
+    if (smc.on) { const s = this.findSmc(); if (s) paintSmc(ctx, s.found, smc, s.shift, env); }
+    this.draw.paint(ctx, env);
+    if (ses.getState().replay === 'pick' && pointer) {
+      const x = pointer.x;
       ctx.fillStyle = alpha(C.ground, 0.72); ctx.fillRect(x, 0, w - x, h);
       ctx.fillStyle = C.accent; ctx.fillRect(x - 1, 0, 2, h);
     }
   }
 
+  env(w: number, h: number): Env {
+    const scale = this.chart.timeScale(), { account, risk } = cfg.getState();
+    return {
+      w, h, digits: getSymbol(this.symbol).digits, bars: this.all, shown: this.shown, step: TF_SECONDS[this.tf], account, risk, dollars: /USDT?$|^(GOLD|SILVER)$/.test(this.symbol),
+      x: (i) => { const f = Math.floor(i), a = scale.logicalToCoordinate(f as any) ?? 0; return i === f ? a : a + ((scale.logicalToCoordinate((f + 1) as any) ?? 0) - a) * (i - f); },
+      y: (p) => (this.main.priceToCoordinate(p) as number) ?? 0, index: (t) => this.indexOf(t),
+    };
+  }
+  /** Detection runs again only when a bar closes or its settings change, never on a tick. */
+  private findSmc() {
+    const { length, by, tolerance } = cfg.getState().smc, step = TF_SECONDS[this.tf];
+    let end = this.shown;
+    if (ses.getState().replay === 'off' && end && this.all[end - 1].time + step > Date.now() / 1000) end--;
+    if (end < 30) return null;
+    const shift = Math.max(0, end - SMC_BARS), key = [this.symbol, this.tf, this.all[shift].time, this.all[end - 1].time, this.all[end - 1].close, shift, length, by, tolerance].join();
+    if (this.smc?.key !== key) this.smc = { key, shift, found: detect(this.all.slice(shift, end), step, { length, by, tolerance }) };
+    return this.smc;
+  }
+
   // ---------- drawings and pointer ----------
 
-  drawings() { return cfg.getState().drawings[this.symbol] ?? []; }
-  private saveDrawings(list: Drawing[], remember = true) {
-    if (remember) { this.undo.push(this.drawings()); if (this.undo.length > 60) this.undo.shift(); }
-    cfg.getState().set({ drawings: { ...cfg.getState().drawings, [this.symbol]: list } });
-    this.requestPaint();
-  }
-  undoDrawing() { const p = this.undo.pop(); if (p) { this.saveDrawings(p, false); ses.getState().set({ selected: null }); } }
-  editDrawing(id: string, patch: Partial<Drawing>, remember = true) { this.saveDrawings(this.drawings().map((d) => (d.id === id ? { ...d, ...patch } : d)), remember); }
-  removeDrawing(id: string) { this.saveDrawings(this.drawings().filter((d) => d.id !== id)); ses.getState().set({ selected: null }); }
-  clearDrawings() { this.saveDrawings([]); ses.getState().set({ selected: null }); }
   repaint() { this.requestPaint(); }
-
-  /** Drop any half-finished gesture. */
-  cancel() { this.drag = null; this.draft = null; this.measure = null; this.requestPaint(); }
-
-  private local(e: PointerEvent): XY | null {
-    const r = this.el.getBoundingClientRect(), p = { x: e.clientX - r.left, y: e.clientY - r.top };
-    return p.x >= 0 && p.y >= 0 && p.x < this.chart.timeScale().width() && p.y < this.chart.panes()[0].getHeight() ? p : null;
+  setPointer(p: Pointer) { this.chart.applyOptions({ crosshair: { mode: p === 'arrow' ? CrosshairMode.Hidden : CrosshairMode.Normal } }); this.el.dataset.pointer = p; }
+  ready() { return this.all.length > 0; }
+  size() { return { w: this.chart.timeScale().width(), h: this.chart.panes()[0].getHeight() }; }
+  lastClose() { return this.all[this.shown - 1].close; }
+  priceAt(y: number) { return this.main.coordinateToPrice(y) as number | null; }
+  barAt(x: number) { return this.chart.timeScale().coordinateToLogical(x) as number; }
+  /** Bars on screen, leaving out any replay has not reached. */
+  inView() {
+    const r = this.chart.timeScale().getVisibleLogicalRange();
+    return r && this.shown ? { from: Math.max(0, Math.ceil(r.from)), to: Math.min(this.shown - 1, Math.floor(r.to)) } : null;
   }
-  private pick(p: XY): { d: Drawing; handle: number } | null {
-    const w = this.el.clientWidth, h = this.el.clientHeight, sel = ses.getState().selected;
-    const list = [...this.drawings()].sort((a, b) => Number(b.id === sel) - Number(a.id === sel));
-    for (const d of list) {
-      const q = this.xy(d);
-      if (!q) continue;
-      const handle = handles(d, q).findIndex((a) => Math.hypot(a.x - p.x, a.y - p.y) < 9);
-      if (handle >= 0 || hitBody(d, q, p, w, h)) return { d, handle };
-    }
-    return null;
+  /** Scroll so bars `a` to `b` are in view, keeping the zoom unless they need more room. */
+  reveal(a: number, b: number) {
+    const s = this.chart.timeScale(), r = s.getVisibleLogicalRange();
+    if (!r || (a >= r.from && b <= r.to)) return;
+    const half = Math.max(r.to - r.from, (b - a) * 1.3) / 2, mid = (a + b) / 2;
+    s.setVisibleLogicalRange({ from: mid - half, to: mid + half });
   }
-  private levelAt(p: XY) {
-    return this.levels.find((l) => l.onMove && Math.abs((this.main.priceToCoordinate(l.price) as number) - p.y) < 5);
+  pickBar(p: XY) { const i = this.barAt(p.x); if (i !== null) this.startReplay(i); }
+  /** Pointer position inside the price pane, or null. */
+  local(e: MouseEvent): XY | null {
+    const r = this.el.getBoundingClientRect(), p = { x: e.clientX - r.left, y: e.clientY - r.top }, { w, h } = this.size();
+    return p.x >= 0 && p.y >= 0 && p.x < w && p.y < h ? p : null;
   }
-
-  private finish(d: Drawing) {
-    this.draft = null; this.drag = null;
-    if (d.tool === 'measure') this.measure = d;
-    else this.saveDrawings([...this.drawings(), d]);
-    ses.getState().set({ tool: null, selected: d.tool === 'measure' ? null : d.id });
-    this.requestPaint();
-  }
-
-  private down = (e: PointerEvent) => {
-    if (e.button !== 0 || !this.all.length) return;
-    const p = this.local(e);
-    if (!p) return;
-    this.pointer = p;
-    const { tool, replay } = ses.getState();
-    this.measure = null;
-    if (replay === 'pick') {
-      const i = this.chart.timeScale().coordinateToLogical(p.x);
-      if (i !== null) this.startReplay(i as number);
-      return;
-    }
-    if (tool) {
-      const at = this.pointAt(p);
-      if (!at) return;
-      if (this.draft) {
-        const d = { ...this.draft, pts: [this.draft.pts[0], at] };
-        this.drag = { kind: 'create', d, from: p, moved: true };
-        this.draft = d;
-        return;
-      }
-      const d: Drawing = { id: uid(), tool, pts: [at], color: DRAW_COLORS[0], width: 2 };
-      if (tool === 'brush') { this.draft = d; this.drag = { kind: 'brush', d }; return; }
-      if (CLICKS[tool] === 1) {
-        if (tool === 'long' || tool === 'short') {
-          const i = Math.max(0, Math.min(this.indexOf(at.t), this.shown - 1)) | 0;
-          const a = atr(this.all.slice(Math.max(0, i - 100), i + 1), 14).at(-1) || at.p * 0.005, s = tool === 'long' ? 1 : -1;
-          const t = this.timeOf(this.indexOf(at.t) + 24);
-          d.pts = [at, { t, p: at.p + s * a * 4 }, { t, p: at.p - s * a * 2 }];
-        }
-        if (tool === 'text') d.text = 'Note';
-        // Placed on release, so the press does not steal focus from the text box that opens.
-        this.draft = d; this.drag = { kind: 'place', d };
-        return this.requestPaint();
-      }
-      d.pts = [at, at];
-      this.draft = d; this.drag = { kind: 'create', d, from: p, moved: false };
-      return;
-    }
-    const hit = this.pick(p);
-    if (hit) {
-      const q = this.xy(hit.d)!;
-      this.drag = { kind: 'move', d: hit.d, from: p, idx: hit.d.pts.map((a) => this.indexOf(a.t)), ys: q.map((a) => a.y), handle: hit.handle, moved: false };
-      ses.getState().set({ selected: hit.d.id });
-      return this.requestPaint();
-    }
-    const level = this.levelAt(p);
-    if (level) { this.drag = { kind: 'level', id: level.id, price: level.price }; return; }
-    if (ses.getState().selected) ses.getState().set({ selected: null });
-    this.requestPaint();
-  };
-
-  private move = (e: PointerEvent) => {
-    const p = this.local(e), g = this.drag;
-    this.pointer = p;
-    if (!this.all.length) return;
-    if (!g) {
-      if (this.draft && p) {
-        const at = this.pointAt(p);
-        if (at) this.draft = { ...this.draft, pts: [this.draft.pts[0], at] };
-        this.requestPaint();
-      } else if (e.target instanceof Node && this.el.contains(e.target)) {
-        const { tool, replay } = ses.getState();
-        const hit = p && !tool && replay !== 'pick' && e.buttons === 0 ? this.pick(p) : null;
-        const cursor = !p ? '' : tool || replay === 'pick' ? 'crosshair' : hit ? (hit.handle >= 0 ? 'grab' : 'move') : this.levelAt(p) ? 'ns-resize' : '';
-        // The chart sets its own inline cursor on inner elements, so ours is applied through an attribute selector.
-        if (this.el.dataset.cursor !== cursor) this.el.dataset.cursor = cursor;
-        if ((hit?.d.id ?? null) !== this.hover) { this.hover = hit?.d.id ?? null; this.requestPaint(); }
-        if (replay === 'pick') this.requestPaint();
-      }
-      return;
-    }
-    if (!p || g.kind === 'place') return;
-    if (g.kind === 'level') {
-      const price = this.main.coordinateToPrice(p.y) as number | null;
-      if (price !== null) { g.price = price; this.lines.get(g.id)?.applyOptions({ price }); }
-      return;
-    }
-    if (g.kind === 'brush') {
-      const at = this.pointAt(p, false);
-      if (at) { g.d.pts.push(at); this.requestPaint(); }
-      return;
-    }
-    if (Math.hypot(p.x - g.from.x, p.y - g.from.y) > 3) g.moved = true;
-    if (!g.moved) return;
-    const at = this.pointAt(p);
-    if (!at) return;
-    if (g.kind === 'create') { g.d = { ...g.d, pts: [g.d.pts[0], at] }; this.draft = g.d; }
-    else if (g.handle >= 0) {
-      const pts = [...g.d.pts];
-      if ((g.d.tool === 'long' || g.d.tool === 'short') && g.handle > 0) {
-        const s = (g.d.tool === 'long' ? 1 : -1) * (g.handle === 1 ? 1 : -1), entry = pts[0].p;
-        const price = s > 0 ? Math.max(at.p, entry) : Math.min(at.p, entry);
-        pts[g.handle] = { ...pts[g.handle], p: price };
-        if (g.handle === 1) { pts[1] = { ...pts[1], t: Math.max(at.t, this.timeOf(this.indexOf(pts[0].t) + 2)) }; pts[2] = { ...pts[2], t: pts[1].t }; }
-      } else pts[g.handle] = at;
-      g.d = { ...g.d, pts };
-    } else {
-      const s = this.chart.timeScale(), di = (s.coordinateToLogical(p.x) as number) - (s.coordinateToLogical(g.from.x) as number), dy = p.y - g.from.y;
-      g.d = { ...g.d, pts: g.idx.map((i, k) => ({ t: this.timeOf(Math.round(i) + di), p: (this.main.coordinateToPrice(g.ys[k] + dy) as number) ?? g.d.pts[k].p })) };
-    }
-    this.requestPaint();
-  };
-
-  private up = () => {
-    const g = this.drag;
-    if (!g) return;
-    this.drag = null;
-    if (g.kind === 'level') this.levels.find((l) => l.id === g.id)?.onMove?.(g.price);
-    else if (g.kind === 'place') this.finish(g.d);
-    else if (g.kind === 'brush') g.d.pts.length > 2 ? this.finish(g.d) : this.cancel();
-    else if (g.kind === 'create') { if (g.moved) this.finish(g.d); }
-    else if (g.moved) this.editDrawing(g.d.id, { pts: g.d.pts });
-    this.requestPaint();
-  };
+  levelAt(p: XY) { return this.levels.find((l) => l.onMove && Math.abs((this.main.priceToCoordinate(l.price) as number) - p.y) < 5); }
+  previewLevel(id: string, price: number) { this.lines.get(id)?.applyOptions({ price }); }
+  dropLevel(id: string, price: number) { this.levels.find((l) => l.id === id)?.onMove?.(price); }
 }

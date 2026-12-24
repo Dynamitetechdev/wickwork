@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { INDICATORS, type IndicatorType } from '@/lib/indicators';
+import { SMC_DEFAULT, SMC_PARTS, type SmcOptions } from '@/lib/smc';
 import { makeIndicator, useSession, useSettings } from '@/lib/store';
 import { SYMBOLS } from '@/lib/symbols';
 import { DRAW_COLORS, THEMES, ink } from '@/lib/theme';
@@ -8,12 +9,21 @@ import Icon from './Icon';
 
 const close = () => useSession.getState().set({ dialog: null });
 
-function Shell({ title, children }: { title: string; children: React.ReactNode }) {
+export function Shell({ title, children, className, style }: { title: string; children: React.ReactNode; className?: string; style?: React.CSSProperties }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
+  /** Lets a dialog be moved off whatever it covers. */
+  const drag = (e: React.PointerEvent<HTMLElement>) => {
+    if ((e.target as Element).closest('button')) return;
+    const el = ref.current!, head = e.currentTarget, box = el.getBoundingClientRect(), dx = e.clientX - box.left, dy = e.clientY - box.top;
+    head.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => { el.style.margin = '0'; el.style.left = `${Math.max(0, Math.min(window.innerWidth - box.width, m.clientX - dx))}px`; el.style.top = `${Math.max(0, Math.min(window.innerHeight - 60, m.clientY - dy))}px`; };
+    const end = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', end); head.removeEventListener('pointercancel', end); };
+    head.addEventListener('pointermove', move); head.addEventListener('pointerup', end); head.addEventListener('pointercancel', end);
+  };
   return (
-    <dialog ref={ref} onClose={close} onClick={(e) => { if (e.target === ref.current) close(); }} aria-label={title}>
-      <div className="dialog"><header><h2>{title}</h2><button className="icon" aria-label="Close" onClick={close}><Icon name="close" /></button></header>{children}</div>
+    <dialog ref={ref} className={className} style={style} onClose={close} onClick={(e) => { if (e.target === ref.current) close(); }} aria-label={title}>
+      <div className="dialog"><header onPointerDown={className ? drag : undefined}><h2>{title}</h2><button className="icon" aria-label="Close" onClick={close}><Icon name="close" /></button></header>{children}</div>
     </dialog>
   );
 }
@@ -95,7 +105,24 @@ function SettingsDialog() {
   );
 }
 
+function SmcDialog() {
+  const { smc, set } = useSettings(), put = (p: Partial<SmcOptions>) => set({ smc: { ...smc, ...p } });
+  return (
+    <Shell title="Smart money">
+      <label className="setting"><b>Mark the chart automatically</b><input type="checkbox" checked={smc.on} onChange={(e) => put({ on: e.target.checked })} /></label>
+      {SMC_PARTS.map(([id, name, about]) => <label key={id} className="setting"><span>{name}<small>{about}</small></span>
+        <input type="checkbox" disabled={!smc.on} checked={smc.show[id]} onChange={(e) => put({ show: { ...smc.show, [id]: e.target.checked } })} /></label>)}
+      <h3>Rules</h3>
+      <div className="setting"><span>A level breaks when</span><div className="seg">{(['close', 'wick'] as const).map((b) => <button key={b} aria-pressed={smc.by === b} onClick={() => put({ by: b })}>{b === 'close' ? 'A candle closes past it' : 'A wick passes it'}</button>)}</div></div>
+      <div className="rules"><NumberField label="Candles either side of a swing" value={smc.length} min={1} max={50} onChange={(length) => put({ length })} />
+        <NumberField label="Equal highs/lows within (× ATR)" value={smc.tolerance} min={0} max={2} step={0.01} onChange={(tolerance) => put({ tolerance })} /></div>
+      <p className="rule">Only closed candles are read. A swing is confirmed after the candles to its right have closed, so markings appear that much later. In replay, nothing uses candles you have not reached.</p>
+      <div className="setting"><span /><button className="btn" onClick={() => set({ smc: { ...SMC_DEFAULT, on: smc.on } })}>Reset to defaults</button></div>
+    </Shell>
+  );
+}
+
 export default function Dialogs() {
   const d = useSession((s) => s.dialog);
-  return d === 'symbol' ? <SymbolDialog /> : d === 'indicators' ? <IndicatorDialog /> : d === 'settings' ? <SettingsDialog /> : null;
+  return d === 'symbol' ? <SymbolDialog /> : d === 'indicators' ? <IndicatorDialog /> : d === 'settings' ? <SettingsDialog /> : d === 'smc' ? <SmcDialog /> : null;
 }
