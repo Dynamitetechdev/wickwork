@@ -1,0 +1,35 @@
+const P: Record<string, React.ReactNode> = {
+  cursor: <path d="M5 3l11 7-5 1.2L8.500 16z" />,
+  trend: <><path d="M5 15L15 5" /><circle cx="4" cy="16" r="1.6" /><circle cx="16" cy="4" r="1.6" /></>,
+  arrow: <path d="M4 16L16 4M9.500 4H16v6.500" />,
+  ray: <><path d="M5 15L18 2" /><circle cx="4" cy="16" r="1.6" /><path d="M10 10l0 0" /></>,
+  hline: <><path d="M2 10h5.500M12.500 10H18" /><circle cx="10" cy="10" r="1.8" /></>,
+  vline: <><path d="M10 2v5.500M10 12.500V18" /><circle cx="10" cy="10" r="1.8" /></>,
+  rect: <rect x="3" y="5" width="14" height="10" rx="1" />,
+  fib: <path d="M3 3.500h14M3 8h14M3 11.500h14M3 16.500h14" />,
+  brush: <path d="M3 15c3 1 3-4 6-4s1 4 4 3 2-8 4-10" />,
+  text: <path d="M4 5V4h12v1M10 4v12M7.500 16h5" />,
+  long: <><path d="M3 11h14" /><path d="M6 11V4h8v7" /><path d="M6 11v4h8v-4" strokeDasharray="1.500 2" /></>,
+  short: <><path d="M3 9h14" /><path d="M6 9v7h8V9" /><path d="M6 9V5h8v4" strokeDasharray="1.500 2" /></>,
+  measure: <><path d="M3 13L13 3l4 4L7 17z" /><path d="M6.500 9.500l1.500 1.500M9 7l2 2M11.500 4.500L13 6" /></>,
+  magnet: <><path d="M5 3v7a5 5 0 0010 0V3h-3.500v7a1.500 1.500 0 01-3 0V3z" /><path d="M5 6.500h3.500M11.500 6.500H15" /></>,
+  undo: <path d="M7 4L3.500 7.500 7 11M4 7.500h8a4 4 0 010 8H8" />,
+  trash: <path d="M4 6h12M8 6V4h4v2M5.500 6l.8 10h7.400l.8-10" />,
+  search: <><circle cx="9" cy="9" r="5" /><path d="M13 13l4 4" /></>,
+  plus: <path d="M10 4v12M4 10h12" />,
+  close: <path d="M5 5l10 10M15 5L5 15" />,
+  bell: <path d="M4.500 14.500h11L14 12V9a4 4 0 00-8 0v3zM8.500 17h3" />,
+  play: <path d="M6 4l10 6-10 6z" fill="currentColor" />,
+  pause: <path d="M7 4v12M13 4v12" strokeWidth="3" />,
+  next: <path d="M5 4l7 6-7 6zM15 4v12" />,
+  prev: <path d="M15 4l-7 6 7 6zM5 4v12" />,
+  camera: <><path d="M3 6h3.500L8 4h4l1.500 2H17v10H3z" /><circle cx="10" cy="11" r="2.800" /></>,
+  eye: <><path d="M2 10c4-6.500 12-6.500 16 0-4 6.500-12 6.500-16 0z" /><circle cx="10" cy="10" r="2.300" /></>,
+  list: <path d="M3 5h14M3 10h14M3 15h9" />,
+  side: <><rect x="3" y="4" width="14" height="12" rx="1.500" /><path d="M12 4v12" /></>,
+  fit: <path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4" />,
+};
+export type IconName = keyof typeof P;
+export default function Icon({ name, size = 18 }: { name: string; size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{P[name]}</svg>;
+}
