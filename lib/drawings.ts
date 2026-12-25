@@ -7,6 +7,8 @@ import type { Bar, Drawing, Point } from './types.ts';
 export type XY = { x: number; y: number };
 /** What a drawing may need to know about the chart. `shown` hides bars that replay has not reached. */
 export type Env = {
+  /** Drawn for fingers: bigger handles and a wider reach. */
+  touch?: boolean;
   w: number; h: number; digits: number; bars: Bar[]; shown: number; step: number;
   x: (index: number) => number; y: (price: number) => number; index: (t: number) => number;
   account: number; risk: number; /** Quoted in dollars, so a position size can be worked out. */ dollars: boolean;
@@ -430,7 +432,7 @@ export function handles(d: Drawing, q: XY[], w: number): XY[] {
   return q;
 }
 export function hitBody(raw: Drawing, q: XY[], p: XY, env: Env): boolean {
-  const near = 6, d = worded(raw, env), l = labelAt(d, q, env.w, env.h, roughWidth(d.text ?? '', d.size ?? LABEL_SIZE));
+  const near = env.touch ? 14 : 6, d = worded(raw, env), l = labelAt(d, q, env.w, env.h, roughWidth(d.text ?? '', d.size ?? LABEL_SIZE));
   if (l) {
     const dx = p.x - l.x, dy = p.y - l.y, c = Math.cos(l.angle), s = Math.sin(l.angle);
     if (Math.abs(dx * c + dy * s) < l.w / 2 + 4 && Math.abs(dy * c - dx * s) < l.h / 2 + 4) return true;
@@ -490,7 +492,7 @@ export function paint(ctx: CanvasRenderingContext2D, raw: Drawing, q: XY[], env:
   }
   ctx.setLineDash([]);
   if (active && d.tool !== 'measure') for (const [i, p] of handles(d, q, w).entries()) {
-    ctx.beginPath(); if (BOXED.includes(d.tool) && i > 3) ctx.rect(p.x - 3.5, p.y - 3.5, 7, 7); else ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+    ctx.beginPath(); if (BOXED.includes(d.tool) && i > 3) ctx.rect(p.x - (env.touch ? 5 : 3.5), p.y - (env.touch ? 5 : 3.5), env.touch ? 10 : 7, env.touch ? 10 : 7); else ctx.arc(p.x, p.y, env.touch ? 7 : 5, 0, Math.PI * 2);
     ctx.fillStyle = C.ground; ctx.fill(); ctx.strokeStyle = state === 'selected' ? C.accent : C.muted; ctx.lineWidth = 1.5; ctx.stroke();
   }
   ctx.restore();

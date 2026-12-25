@@ -44,3 +44,11 @@ Select a drawing, open **Templates** and name it to save its colour, line, fill 
 - `lib/backtest.ts`, `lib/indicators.ts`: pure functions, covered by tests
 
 Chart rendering uses the open-source `lightweight-charts` library (Apache 2.0), which asks for its attribution logo to stay visible.
+
+## Phones
+
+Narrow screens, and phones held sideways, get their own layout (`components/mobile`, `app/mobile.css`) around the same chart engine. Drawings, lists and settings are the same data as the desktop layout.
+
+- Tap to select, hold for a menu, double-tap for settings. Dragging moves a drawing only once it is selected, so panning never shifts a zone by accident.
+- With a tool armed, tap to place a point, or drag to aim the crosshair first and then tap.
+- Alerts are checked while the app is open. Alerts that reach a closed app would need a server that watches prices, which this project does not have.

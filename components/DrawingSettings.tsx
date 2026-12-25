@@ -65,6 +65,7 @@ function VisibilityTab({ d, edit }: { d: Drawing; edit: Edit }) {
   const tf = useSettings((s) => s.tf), at = TIMEFRAMES.indexOf(tf), on = d.tfs ?? [...TIMEFRAMES];
   const put = (list: readonly (typeof TIMEFRAMES)[number][]) => edit({ tfs: list.length === TIMEFRAMES.length ? undefined : TIMEFRAMES.filter((t) => list.includes(t)) });
   return <>
+    <label className="opt"><span>Name in the object list</span><input value={d.name ?? ''} maxLength={60} placeholder={TOOLS[d.tool].name} onChange={(e) => edit({ name: e.target.value || undefined }, 'name')} /></label>
     <div className="tfs"><button className="btn small" aria-pressed={!d.tfs} onClick={() => put(TIMEFRAMES)}>All timeframes</button><button className="btn small" onClick={() => put([tf])}>Only {tf}</button>
       <button className="btn small" onClick={() => put(TIMEFRAMES.slice(at))}>{tf} and higher</button><button className="btn small" onClick={() => put(TIMEFRAMES.slice(0, at + 1))}>{tf} and lower</button></div>
     <div className="days">{TIMEFRAMES.map((t) => <label key={t}><input type="checkbox" checked={on.includes(t)} disabled={on.length === 1 && on[0] === t} onChange={(e) => put(e.target.checked ? [...on, t] : on.filter((x) => x !== t))} />{t}</label>)}</div>

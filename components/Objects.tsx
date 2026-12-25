@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ChartEngine } from '@/lib/engine';
 import { INDICATORS } from '@/lib/indicators';
 import { useSession, useSettings } from '@/lib/store';
+import { useMobile } from '@/lib/mobile';
 import { ink } from '@/lib/theme';
 import { nameOf } from '@/lib/tools';
 import type { Drawing } from '@/lib/types';
@@ -17,7 +18,9 @@ function Name({ value, icon, color, onOpen, onSave }: { value: string; icon?: st
 
 /** Everything on the chart. The top of the list is the top layer. */
 export default function Objects({ engine }: { engine: ChartEngine }) {
-  const drawings = useSettings((s) => s.drawings[s.symbol]) ?? [], indicators = useSettings((s) => s.indicators), set = useSettings((s) => s.set), selected = useSession((s) => s.selected), { draw } = engine;
+  const drawings = useSettings((s) => s.drawings[s.symbol]) ?? [], indicators = useSettings((s) => s.indicators), set = useSettings((s) => s.set), selected = useSession((s) => s.selected), mobile = useMobile(), { draw } = engine;
+  // A sheet covers the menu and the chart, so it closes first.
+  const leave = () => { if (mobile) useSession.getState().set({ dialog: null }); };
   const list = [...drawings].reverse(), groups = [...new Set(list.flatMap((d) => d.group ?? []))];
   const tools = (ids: string[], hidden: boolean, locked: boolean, name: string) => <>
     <button className={hidden ? 'icon stay' : 'icon'} aria-pressed={hidden} title={hidden ? 'Show' : 'Hide'} aria-label={`${hidden ? 'Show' : 'Hide'} ${name}`} onClick={() => draw.hide(ids, !hidden)}><Icon name={hidden ? 'hide' : 'eye'} size={15} /></button>
@@ -26,8 +29,9 @@ export default function Objects({ engine }: { engine: ChartEngine }) {
   </>;
   const row = (d: Drawing) => <li key={d.id} className={`obj${selected.includes(d.id) ? ' on' : ''}${d.hidden ? ' off' : ''}${d.group ? ' in' : ''}`} onContextMenu={(e) => { e.preventDefault(); draw.openMenu(d, e.clientX, e.clientY); }}>
     <Name value={nameOf(d)} icon={d.tool} color={ink(d.color)} onSave={(v) => draw.edit([d.id], { name: v || undefined })}
-      onOpen={(e) => { if (e.shiftKey) draw.select(selected.includes(d.id) ? selected.filter((x) => x !== d.id) : [...selected, d.id]); else draw.locate(d); }} />
+      onOpen={(e) => { if (e.shiftKey) draw.select(selected.includes(d.id) ? selected.filter((x) => x !== d.id) : [...selected, d.id]); else { leave(); draw.locate(d); } }} />
     {tools([d.id], !!d.hidden, !!d.locked, nameOf(d))}
+    {mobile && <button className="icon" aria-label={`More for ${nameOf(d)}`} onClick={(e) => { leave(); draw.openMenu(d, e.clientX, e.clientY); }}><Icon name="dots" size={15} /></button>}
   </li>;
   return <div className="objects">
     <h3>Drawings{drawings.length > 0 && ` (${drawings.length})`}</h3>
@@ -37,7 +41,7 @@ export default function Objects({ engine }: { engine: ChartEngine }) {
         <ul>{mine.map(row)}</ul></li>; })}
       {list.filter((d) => !d.group).map(row)}
     </ul>
-    {!drawings.length && <p className="empty">Nothing drawn on this symbol yet. Pick a tool on the left to start.</p>}
+    {!drawings.length && <p className="empty">Nothing drawn on this symbol yet. {mobile ? 'Tap Draw to start.' : 'Pick a tool on the left to start.'}</p>}
     <h3>Indicators</h3>
     <ul>{indicators.map((x) => { const name = [INDICATORS[x.type].name, ...x.params].join(' '); return <li key={x.id} className={x.hidden ? 'obj off' : 'obj'}>
       <button className="obj-name" title="Edit indicators" onClick={() => useSession.getState().set({ dialog: 'indicators' })}><span className="dot" style={{ background: ink(x.color) }} /><span>{name}</span></button>

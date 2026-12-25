@@ -3,6 +3,8 @@ import { AreaSeries, ColorType, createChart, type UTCTimestamp } from 'lightweig
 import { useEffect, useRef, useState } from 'react';
 import { STRATEGIES, runBacktest, type BacktestConfig, type BacktestResult, type StrategyId } from '@/lib/backtest';
 import type { ChartEngine } from '@/lib/engine';
+import { useMobile } from '@/lib/mobile';
+import { askToNotify } from '@/lib/notify';
 import { lastPrice, useQuote } from '@/lib/feed';
 import { START_BALANCE, uid, useSession, useSettings } from '@/lib/store';
 import { fmt, getSymbol } from '@/lib/symbols';
@@ -117,7 +119,7 @@ function Alerts() {
   const add = () => {
     if (!ok) return;
     const last = lastPrice(symbol);
-    if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
+    askToNotify();
     set({ alerts: [{ id: uid(), symbol, price: value, when: dir, note: note.trim(), side: last === null || last === value ? null : last > value ? 'above' : 'below', firedAt: null }, ...saved] });
     setNote('');
   };
@@ -132,7 +134,7 @@ function Alerts() {
     <ul className="alerts">
       {alerts.map((a) => <li key={a.id} className={a.firedAt ? 'fired' : ''}>
         <button className="pick" onClick={() => set({ symbol: a.symbol })}><b>{a.symbol}</b><span>{a.drawing ? `touches ${a.note}` : <>{{ cross: 'crosses', above: 'crosses above', below: 'crosses below' }[a.when]} {fmt(a.price, getSymbol(a.symbol).digits)}{a.note && `, ${a.note}`}</>}</span></button>
-        {a.firedAt ? <><small>Fired {when(a.firedAt / 1000)} UTC</small><button className="btn small" onClick={() => set({ alerts: saved.map((x) => (x.id === a.id ? { ...x, firedAt: null, side: null } : x)) })}>Re-arm</button></> : <small>Waiting</small>}
+        {a.firedAt ? <><small>Fired {when(a.firedAt / 1000)} UTC</small><button className="btn small" onClick={() => set({ alerts: saved.map((x) => (x.id === a.id ? { ...x, firedAt: null, side: null } : x)) })}>Re-arm</button></> : a.paused ? <button className="btn small" onClick={() => set({ alerts: saved.map((x) => (x.id === a.id ? { ...x, paused: undefined, side: null } : x)) })}>Resume</button> : <small>Waiting</small>}
         <button className="icon" aria-label="Delete alert" onClick={() => set({ alerts: saved.filter((x) => x.id !== a.id) })}><Icon name="trash" size={16} /></button>
       </li>)}
       {!alerts.length && <li className="empty">No alerts yet.</li>}
@@ -141,10 +143,12 @@ function Alerts() {
 }
 
 export default function Panel({ engine }: Props) {
-  const panel = useSession((s) => s.panel), set = useSession((s) => s.set), waiting = useSettings((s) => s.alerts.filter((a) => !a.firedAt && (!a.drawing || s.drawings[a.symbol]?.some((d) => d.id === a.drawing))).length);
+  const mobile = useMobile(), panel = useSession((s) => s.panel), set = useSession((s) => s.set), waiting = useSettings((s) => s.alerts.filter((a) => !a.firedAt && !a.paused && (!a.drawing || s.drawings[a.symbol]?.some((d) => d.id === a.drawing))).length);
   const tabs = [['backtest', 'Backtest'], ['trades', 'Practice trades'], ['alerts', waiting ? `Alerts (${waiting})` : 'Alerts']] as const;
+  // On a phone it opens from the menu, under a chart that stays in view. Alerts have their own tab there.
+  if (mobile && (!panel || panel === 'alerts')) return null;
   return <section className={panel ? 'panel open' : 'panel'}>
-    <nav>{tabs.map(([k, name]) => <button key={k} aria-expanded={panel === k} className={panel === k ? 'on' : ''} onClick={() => set({ panel: panel === k ? null : k })}>{name}</button>)}</nav>
+    <nav>{tabs.filter(([k]) => !mobile || k !== 'alerts').map(([k, name]) => <button key={k} aria-expanded={panel === k} className={panel === k ? 'on' : ''} onClick={() => set({ panel: panel === k && !mobile ? null : k })}>{name}</button>)}{mobile && <><span className="gap" /><button className="icon" aria-label="Close" onClick={() => set({ panel: null })}><Icon name="close" /></button></>}</nav>
     {panel && <div className="panel-body">{panel === 'backtest' ? <Backtest engine={engine} /> : panel === 'trades' ? <Practice engine={engine} /> : <Alerts />}</div>}
   </section>;
 }

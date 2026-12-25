@@ -1,6 +1,6 @@
 import {
   AreaSeries, BarSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, PriceScaleMode,
-  createChart, createSeriesMarkers, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi,
+  TrackingModeExitMode, createChart, createSeriesMarkers, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi,
   type ISeriesPrimitive, type SeriesMarker, type SeriesType, type Time, type UTCTimestamp,
 } from 'lightweight-charts';
 import { closedCount, lowerBound } from './bars.ts';
@@ -16,7 +16,7 @@ import { getSymbol } from './symbols.ts';
 import { C, FONT, alpha, ink } from './theme.ts';
 import { TF_SECONDS, type Bar, type ChartStyle, type Drawing, type Point, type Side, type Timeframe, type Trade } from './types.ts';
 
-export type Legend = { bar: Bar; prev: Bar | null; values: Map<string, (number | null)[]> };
+export type Legend = { /** The newest bar shown, whichever one is being inspected. */ last: Bar; bar: Bar; prev: Bar | null; values: Map<string, (number | null)[]> };
 type Level = { id: string; price: number; color: string; title: string; onMove?: (p: number) => void };
 type Plot = { ind: Indicator; series: ISeriesApi<any>[]; data: Series[] };
 
@@ -58,6 +58,10 @@ export class ChartEngine {
   private testTrades: Trade[] = [];
   private paperLog: { t: number; paper: Paper }[] = [];
   private off: (() => void)[] = [];
+  /** Bar under the crosshair. New prices leave the legend alone while it is set. */
+  private inspected: number | null = null;
+  /** Told where the crosshair is, or null when it goes away. */
+  onProbe: ((p: XY | null) => void) | null = null;
 
   constructor(readonly el: HTMLElement, private onLegend: (l: Legend | null) => void) {
     this.chart = createChart(el, {
@@ -66,7 +70,11 @@ export class ChartEngine {
     });
     this.colorChart(cfg.getState().grid);
     this.buildMain();
-    this.chart.subscribeCrosshairMove((p) => this.emitLegend(p.logical == null ? null : Math.round(p.logical)));
+    this.chart.subscribeCrosshairMove((p) => {
+      this.inspected = p.logical == null ? null : Math.round(p.logical);
+      this.emitLegend(this.inspected);
+      this.onProbe?.(p.logical == null || !p.point || p.paneIndex ? null : { x: p.point.x, y: p.point.y });
+    });
     this.chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
       this.movedAt = performance.now();
       if (r && r.from < 600 && this.all.length && this.all.length < MAX_BARS) void this.loadOlder();
@@ -82,6 +90,8 @@ export class ChartEngine {
     // While we own the gesture the chart must not pan underneath it.
     const block = (e: Event) => { if (draw.drag) e.stopPropagation(); };
     on('mousedown', block); on('touchstart', block); on('touchmove', block);
+    // Browsers follow a touch with a mouse click at the same spot, which would hit whatever sheet or menu has just opened there.
+    on('touchend', (e) => { if (e.cancelable && !(e.target as Element).closest('a')) e.preventDefault(); });
     on('dblclick', draw.doubleClick); on('contextmenu', draw.menu); on('pointerleave', draw.leave);
   }
 
@@ -216,7 +226,7 @@ export class ChartEngine {
       this.main.update(this.point(this.all[this.all.length - 1]));
       if (now - this.lastPlots > 250) { this.lastPlots = now; this.refreshPlotTail(); }
       else if (!this.plotTimer) this.plotTimer = setTimeout(() => { this.plotTimer = undefined; this.lastPlots = 0; this.schedule(); }, 260);
-      if (!this.draw.pointer) this.emitLegend(null);
+      if (this.inspected === null) this.emitLegend(null);
     });
   }
 
@@ -392,10 +402,24 @@ export class ChartEngine {
     this.chart.timeScale().setVisibleLogicalRange({ from: this.shown - n, to: this.shown + 8 });
   }
 
+  /** A tap shows one bar's prices, and the next tap goes back to the latest. */
+  inspect(p: XY) {
+    const at = this.pointAt(p, false), i = this.barAt(p.x);
+    if (this.inspected !== null || !at || !this.all[i] || i >= this.shown) return this.clearInspect();
+    this.chart.setCrosshairPosition(at.p, ts(at.t), this.main);
+  }
+  clearInspect() {
+    this.chart.clearCrosshairPosition();
+    // Clearing it from code does not always report back.
+    this.inspected = null; this.emitLegend(null); this.onProbe?.(null);
+  }
+  /** After a long press the crosshair normally stays until the next tap. Over a drawing it should go with the finger, because a menu opens. */
+  holdCrosshair(hold: boolean) { this.chart.applyOptions({ trackingMode: { exitMode: hold ? TrackingModeExitMode.OnNextTap : TrackingModeExitMode.OnTouchEnd } }); }
+
   private emitLegend(at: number | null) {
     const i = at === null || at >= this.shown || at < 0 ? this.shown - 1 : at;
     if (i < 0 || !this.all[i]) return this.onLegend(null);
-    this.onLegend({ bar: this.all[i], prev: this.all[i - 1] ?? null, values: new Map(this.plots.map((p) => [p.ind.id, p.data.map((s) => s[i] ?? null)])) });
+    this.onLegend({ last: this.all[this.shown - 1], bar: this.all[i], prev: this.all[i - 1] ?? null, values: new Map(this.plots.map((p) => [p.ind.id, p.data.map((s) => s[i] ?? null)])) });
   }
 
   screenshot() { return this.chart.takeScreenshot(true); }
@@ -404,7 +428,7 @@ export class ChartEngine {
 
   syncLevels() {
     const { alerts } = cfg.getState(), { paper, replay } = ses.getState();
-    const next: Level[] = alerts.filter((a) => a.symbol === this.symbol && !a.firedAt && !a.drawing).map((a) => ({
+    const next: Level[] = alerts.filter((a) => a.symbol === this.symbol && !a.firedAt && !a.drawing && !a.paused).map((a) => ({
       id: a.id, price: a.price, color: C.accent, title: a.note || 'Alert',
       onMove: (price) => cfg.getState().set({ alerts: cfg.getState().alerts.map((x) => (x.id === a.id ? { ...x, price, side: null } : x)) }),
     }));
@@ -497,7 +521,7 @@ export class ChartEngine {
       ses.getState().set({ cutoff, atEnd: false, paper: this.paperLog[this.paperLog.length - 1]?.paper ?? freshPaper() });
       this.syncLevels(); this.syncMarkers();
     }
-    if (!this.draw.pointer) this.emitLegend(null);
+    if (this.inspected === null) this.emitLegend(null);
     return true;
   }
 
@@ -612,7 +636,7 @@ export class ChartEngine {
   env(w: number, h: number): Env {
     const scale = this.chart.timeScale(), { account, risk } = cfg.getState();
     return {
-      w, h, digits: getSymbol(this.symbol).digits, bars: this.all, shown: this.shown, step: TF_SECONDS[this.tf], account, risk, dollars: /USDT?$|^(GOLD|SILVER)$/.test(this.symbol),
+      w, h, touch: this.draw.touch, digits: getSymbol(this.symbol).digits, bars: this.all, shown: this.shown, step: TF_SECONDS[this.tf], account, risk, dollars: /USDT?$|^(GOLD|SILVER)$/.test(this.symbol),
       x: (i) => { const f = Math.floor(i), a = scale.logicalToCoordinate(f as any) ?? 0; return i === f ? a : a + ((scale.logicalToCoordinate((f + 1) as any) ?? 0) - a) * (i - f); },
       y: (p) => (this.main.priceToCoordinate(p) as number) ?? 0, index: (t) => this.indexOf(t),
     };
@@ -655,7 +679,7 @@ export class ChartEngine {
     const r = this.el.getBoundingClientRect(), p = { x: e.clientX - r.left, y: e.clientY - r.top }, { w, h } = this.size();
     return p.x >= 0 && p.y >= 0 && p.x < w && p.y < h ? p : null;
   }
-  levelAt(p: XY) { return this.levels.find((l) => l.onMove && Math.abs((this.main.priceToCoordinate(l.price) as number) - p.y) < 5); }
+  levelAt(p: XY) { return this.levels.find((l) => l.onMove && Math.abs((this.main.priceToCoordinate(l.price) as number) - p.y) < (this.draw.touch ? 12 : 5)); }
   previewLevel(id: string, price: number) { this.lines.get(id)?.applyOptions({ price }); }
   dropLevel(id: string, price: number) { this.levels.find((l) => l.id === id)?.onMove?.(price); }
 }

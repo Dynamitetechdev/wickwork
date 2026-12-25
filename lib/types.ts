@@ -39,6 +39,8 @@ export type Alert = {
   note: string; side: 'above' | 'below' | 'in' | null; firedAt: number | null;
   /** Follows this drawing instead of a fixed price. */
   drawing?: string;
+  /** Kept but not watched. */
+  paused?: boolean;
 };
 
 export type Side = 'long' | 'short';

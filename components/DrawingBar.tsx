@@ -4,12 +4,13 @@ import type { ChartEngine } from '@/lib/engine';
 import { uid, useSession, useSettings } from '@/lib/store';
 import { canLabel, familyOf, findTemplate, saveTemplate, styleOf } from '@/lib/styles';
 import { ink } from '@/lib/theme';
-import { TOOLS, hintFor } from '@/lib/tools';
+import { isTouch } from '@/lib/mobile';
+import { TOOLS, hintFor, touchHint } from '@/lib/tools';
 import type { Drawing } from '@/lib/types';
 import Icon from './Icon';
 import { DASH, LineOptions, Swatches, stroke, type Edit } from './bits';
 
-function TemplatePop({ d, ids, family, engine }: { d: Drawing; ids: string[]; family: string; engine: ChartEngine }) {
+export function TemplatePop({ d, ids, family, engine }: { d: Drawing; ids: string[]; family: string; engine: ChartEngine }) {
   const all = useSettings((s) => s.templates), set = useSettings((s) => s.set), [name, setName] = useState('');
   const list = all.filter((t) => t.family === family), old = name.trim() && findTemplate(all, family, name);
   return <div className="pop" role="group" aria-label="Templates">
@@ -61,12 +62,12 @@ function Selected({ list, engine }: { list: Drawing[]; engine: ChartEngine }) {
 /** Shown while a tool is armed: pick the template it draws with. The choice sticks until changed. */
 function Presets() {
   const tool = useSession((s) => s.tool)!, preset = useSession((s) => s.preset), { templates, using, set } = useSettings(), family = familyOf(tool);
-  const list = templates.filter((t) => t.family === family);
-  if (preset || !list.length) return <div className="float selected"><b>{preset ?? TOOLS[tool].name}</b><span className="muted">{hintFor(tool)}</span></div>;
+  const list = templates.filter((t) => t.family === family), step = useSession((s) => s.step), hint = isTouch() ? touchHint(tool, step.n, step.aimed) : hintFor(tool);
+  if (preset || !list.length) return <div className="float selected"><b>{preset ?? TOOLS[tool].name}</b><span className="muted">{hint}</span></div>;
   const at = list.find((t) => t.id === using[tool])?.id;
   const use = (id?: string) => set({ using: { ...using, [tool]: id } });
   return <div className="float selected" role="group" aria-label="Draw with template">
-    <span className="muted" title={hintFor(tool)}>Draw with</span>
+    <span className="muted" title={hint}>Draw with</span>
     <button className="btn small" aria-pressed={!at} onClick={() => use()}>Plain</button>
     {list.map((t) => <button key={t.id} className="btn small" aria-pressed={at === t.id} onClick={() => use(t.id)}><span className="dot" style={{ background: ink(t.style.color) }} />{t.name}</button>)}
   </div>;

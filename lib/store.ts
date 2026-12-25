@@ -15,7 +15,10 @@ export const makeIndicator = (type: IndicatorType, params?: number[], color?: st
 type Settings = {
   symbol: string; tf: Timeframe; style: ChartStyle; magnet: boolean; log: boolean;
   theme: ThemeName; up: string; down: string; grid: boolean; watchWidth: number; watchOpen: boolean; side: 'watch' | 'objects';
-  watchlist: string[]; indicators: Indicator[]; drawings: Record<string, Drawing[]>; alerts: Alert[];
+  /** The open list. The others wait in `lists`. */
+  watchlist: string[]; listName: string; lists: { name: string; ids: string[] }[];
+  /** Tools on the phone toolbar: a tool, or a smart money marking as `smc:id`. */ pins: string[];
+  indicators: Indicator[]; drawings: Record<string, Drawing[]>; alerts: Alert[];
   /** `using` is the template each tool draws with, by id. */
   templates: Template[]; using: Partial<Record<ToolId, string>>;
   /** Keep a drawing tool active after use. */
@@ -28,6 +31,7 @@ export const useSettings = create<Settings>()(persist((set) => ({
   symbol: 'BTCUSDT', tf: '1h', style: 'candles', magnet: false, log: false,
   theme: 'light', up: '', down: '', grid: true, watchWidth: 320, watchOpen: true, side: 'watch',
   watchlist: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'GOLD', 'SILVER', 'US30', 'US100', 'GER40', 'UK100', 'JP225', 'CHFJPY', 'AUDNZD', 'GBPAUD', 'EURCAD'],
+  listName: 'Main', lists: [], pins: ['trend', 'hline', 'rect', 'fib', 'smc:Bullish OB'],
   indicators: [makeIndicator('volume'), makeIndicator('ema', [21]), makeIndicator('ema', [200], '#6FB7E9')],
   drawings: {}, alerts: [], templates: STARTERS, using: {},
   stay: false, lockAll: false, hideAll: false, account: 10000, risk: 1, smc: SMC_DEFAULT,
@@ -39,6 +43,10 @@ export type Paper = { balance: number; position: Position | null; trades: Trade[
 export const START_BALANCE = 10000;
 export const freshPaper = (): Paper => ({ balance: START_BALANCE, position: null, trades: [] });
 
+export type Tab = 'watch' | 'chart' | 'explore' | 'alerts' | 'menu';
+/** Sheets only the phone layout opens. */
+export type MobileSheet = 'hub' | 'tools' | 'text' | 'look' | 'templates' | 'objects' | 'trade' | 'alert' | 'lists';
+
 /** Lives only while the page is open. */
 type Session = {
   status: 'loading' | 'ready' | 'error'; error: string; live: boolean; notice: string;
@@ -47,8 +55,14 @@ type Session = {
   menu: { x: number; y: number; at?: { x: number; y: number }; price?: number | null } | null;
   /** Asks the drawing bar to focus its text box. */ typing: boolean;
   replay: 'off' | 'pick' | 'on'; playing: boolean; speed: number; cutoff: number; atEnd: boolean;
-  paper: Paper; panel: 'backtest' | 'trades' | 'alerts' | null; dialog: 'symbol' | 'indicators' | 'settings' | 'smc' | 'drawing' | null;
+  paper: Paper; panel: 'backtest' | 'trades' | 'alerts' | null; dialog: 'symbol' | 'indicators' | 'settings' | 'smc' | 'drawing' | MobileSheet | null;
   toasts: { id: string; title: string; body: string }[];
+  /** Phone layout: the open tab, and whether everything but the chart is hidden. */
+  tab: Tab; focus: boolean;
+  /** Taps add to the selection. */ multi: boolean;
+  /** Points placed so far, and whether the crosshair has been moved for the next one. */
+  step: { n: number; aimed: boolean };
+  /** What the alert sheet is for. */ editing: { symbol: string; id?: string };
   set: (p: Partial<Session>) => void;
   toast: (title: string, body: string) => void;
 };
@@ -56,6 +70,7 @@ export const useSession = create<Session>()((set) => ({
   status: 'loading', error: '', live: false, notice: '', tool: null, preset: null, pointer: 'cross', selected: [], canPaste: false, menu: null, typing: false,
   replay: 'off', playing: false, speed: 4, cutoff: 0, atEnd: false,
   paper: freshPaper(), panel: null, dialog: null, toasts: [],
+  tab: 'chart', focus: false, multi: false, step: { n: 0, aimed: false }, editing: { symbol: '' },
   set,
   toast: (title, body) => {
     const id = uid();

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { useMobile } from '@/lib/mobile';
 import { INDICATORS, type IndicatorType } from '@/lib/indicators';
 import { SMC_DEFAULT, SMC_PARTS, type SmcOptions } from '@/lib/smc';
 import { makeIndicator, useSession, useSettings } from '@/lib/store';
@@ -10,8 +11,28 @@ import Icon from './Icon';
 const close = () => useSession.getState().set({ dialog: null });
 
 export function Shell({ title, children, className, style }: { title: string; children: React.ReactNode; className?: string; style?: React.CSSProperties }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
+  const ref = useRef<HTMLDialogElement>(null), mobile = useMobile();
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    // React's own autoFocus runs while the dialog is still closed, when nothing in it can take focus.
+    const field = el.querySelector<HTMLInputElement>('[data-focus]');
+    field?.focus(); field?.select();
+  }, []);
+  /** On a phone every dialog is a sheet, and pulling its header down closes it. */
+  const pull = (e: React.PointerEvent<HTMLElement>) => {
+    if ((e.target as Element).closest('button')) return;
+    const el = ref.current!, head = e.currentTarget, y0 = e.clientY, t0 = e.timeStamp;
+    let dy = 0;
+    head.setPointerCapture(e.pointerId); el.style.transition = 'none';
+    const move = (m: PointerEvent) => { dy = Math.max(0, m.clientY - y0); el.style.transform = `translateY(${dy}px)`; };
+    const end = (m: PointerEvent) => {
+      head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', end); head.removeEventListener('pointercancel', end);
+      if (m.type === 'pointerup' && (dy > 110 || (dy > 30 && dy / (m.timeStamp - t0) > 0.6))) return close();
+      el.style.transition = ''; el.style.transform = '';
+    };
+    head.addEventListener('pointermove', move); head.addEventListener('pointerup', end); head.addEventListener('pointercancel', end);
+  };
   /** Lets a dialog be moved off whatever it covers. */
   const drag = (e: React.PointerEvent<HTMLElement>) => {
     if ((e.target as Element).closest('button')) return;
@@ -23,19 +44,21 @@ export function Shell({ title, children, className, style }: { title: string; ch
   };
   return (
     <dialog ref={ref} className={className} style={style} onClose={close} onClick={(e) => { if (e.target === ref.current) close(); }} aria-label={title}>
-      <div className="dialog"><header onPointerDown={className ? drag : undefined}><h2>{title}</h2><button className="icon" aria-label="Close" onClick={close}><Icon name="close" /></button></header>{children}</div>
+      <div className="dialog"><header onPointerDown={mobile ? pull : className ? drag : undefined}><h2>{title}</h2><button className="icon" aria-label="Close" onClick={close}><Icon name="close" /></button></header>{children}</div>
     </dialog>
   );
 }
 
 function SymbolDialog() {
+  // On a phone the keyboard would cover most of the list, so it waits for a tap.
+  const mobile = useMobile();
   const [q, setQ] = useState(''), [at, setAt] = useState(0);
   const watchlist = useSettings((s) => s.watchlist), set = useSettings((s) => s.set);
   const hits = SYMBOLS.filter((s) => `${s.id} ${s.name} ${s.group}`.toLowerCase().includes(q.trim().toLowerCase()));
   const open = (id: string) => { set({ symbol: id }); close(); };
   return (
     <Shell title="Symbols">
-      <input className="search" autoFocus placeholder="Search by ticker or name" value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }}
+      <input className="search" data-focus={mobile ? undefined : true} placeholder="Search by ticker or name" value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(at + 1, hits.length - 1)); }
           if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(at - 1, 0)); }

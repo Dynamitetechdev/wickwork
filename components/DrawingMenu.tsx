@@ -4,12 +4,13 @@ import type { ChartEngine } from '@/lib/engine';
 import { uid, useSession, useSettings } from '@/lib/store';
 import { canLabel } from '@/lib/styles';
 import { fmt, getSymbol } from '@/lib/symbols';
-import { TOOLS } from '@/lib/tools';
+import { TOOLS, nameOf } from '@/lib/tools';
+import { isMobile, useMobile } from '@/lib/mobile';
+import { askToNotify } from '@/lib/notify';
 import type { Drawing } from '@/lib/types';
 import Icon from './Icon';
 
 type Item = { name: string; icon?: string; key?: string; act: () => void; on?: boolean; danger?: boolean; off?: boolean; stay?: boolean } | false | '-';
-const askToNotify = () => { if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission(); };
 
 /** The menu is built from what is selected, so each kind of drawing only offers what makes sense for it. */
 function itemsFor(list: Drawing[], engine: ChartEngine, groups: () => void): Item[] {
@@ -28,6 +29,7 @@ function itemsFor(list: Drawing[], engine: ChartEngine, groups: () => void): Ite
     { name: 'Copy', icon: 'copy', key: '⌘C', act: () => { draw.copy(ids); } }, { name: 'Clone', icon: 'plus', key: '⌘D', act: () => draw.clone(ids) },
     '-',
     { name: 'Bring to front', icon: 'front', act: () => draw.order(ids, true) }, { name: 'Send to back', icon: 'back', act: () => draw.order(ids, false) },
+    isMobile() && { name: 'Select several', icon: 'check', act: () => set({ multi: true }) },
     { name: 'Group…', icon: 'group', stay: true, act: groups },
     '-',
     { name: locked ? 'Unlock' : 'Lock', icon: locked ? 'lock' : 'unlock', act: () => edit({ locked: !locked || undefined }) },
@@ -48,7 +50,7 @@ function chartItems(engine: ChartEngine, menu: { at?: { x: number; y: number }; 
     s.canPaste && { name: 'Paste here', icon: 'paste', key: '⌘V', act: () => draw.paste(menu.at) },
     !!menu.price && { name: `Alert at ${fmt(menu.price, digits)}`, icon: 'bell', act: () => { askToNotify(); set({ alerts: [{ id: uid(), symbol, price: +menu.price!.toFixed(digits), when: 'cross', note: '', side: null, firedAt: null }, ...alerts] }); } },
     { name: 'Reset view', icon: 'fit', act: () => engine.resetView() }, '-',
-    { name: 'Object list', icon: 'list', act: () => set({ side: 'objects', watchOpen: true }) },
+    { name: 'Object list', icon: 'list', act: () => (isMobile() ? s.set({ dialog: 'objects' }) : set({ side: 'objects', watchOpen: true })) },
     hidden.length > 0 && { name: `Show ${hidden.length} hidden`, icon: 'eye', act: () => draw.hide(hidden.map((d) => d.id), false) },
     all.length > 0 && { name: 'Hide all drawings', on: hideAll, act: () => set({ hideAll: !hideAll }) },
     all.length > 0 && { name: 'Remove all drawings', icon: 'trash', danger: true, act: () => draw.clear() }, '-',
@@ -61,7 +63,7 @@ export default function DrawingMenu({ engine }: { engine: ChartEngine }) {
   return menu ? <Open key={`${menu.x},${menu.y}`} engine={engine} menu={menu} /> : null;
 }
 function Open({ engine, menu }: { engine: ChartEngine; menu: NonNullable<ReturnType<typeof useSession.getState>['menu']> }) {
-  const ids = useSession((s) => s.selected), drawings = useSettings((s) => s.drawings[s.symbol]) ?? [], ref = useRef<HTMLDivElement>(null), [grouping, setGrouping] = useState(false);
+  const ids = useSession((s) => s.selected), drawings = useSettings((s) => s.drawings[s.symbol]) ?? [], ref = useRef<HTMLDivElement>(null), mobile = useMobile(), [grouping, setGrouping] = useState(false);
   const list = drawings.filter((d) => ids.includes(d.id)), close = () => useSession.getState().set({ menu: null });
   const items = menu.at ? chartItems(engine, menu, drawings) : !list.length ? [] : grouping ? groupItems(list, engine, () => setGrouping(false)) : itemsFor(list, engine, () => setGrouping(true));
   // Drop hidden entries, then any divider left at an edge or next to another.
@@ -83,9 +85,9 @@ function Open({ engine, menu }: { engine: ChartEngine; menu: NonNullable<ReturnT
     else if (e.key === 'ArrowDown') { e.preventDefault(); all[(i + 1) % all.length]?.focus(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); all[(i <= 0 ? all.length : i) - 1]?.focus(); }
   };
-  return <div className="menu" ref={ref} role="menu" tabIndex={-1} onKeyDown={key} onContextMenu={(e) => e.preventDefault()} style={{ left: menu.x, top: menu.y }}>
-    {!menu.at && list.length > 1 && <h3>{list.length} drawings</h3>}
+  return <>{mobile && <div className="menu-back" />}<div className="menu" ref={ref} role="menu" tabIndex={-1} onKeyDown={key} onContextMenu={(e) => e.preventDefault()} style={{ left: menu.x, top: menu.y }}>
+    {!menu.at && list.length > 0 && (mobile || list.length > 1) && <h3>{list.length > 1 ? `${list.length} drawings` : nameOf(list[0])}</h3>}
     {shown.map((x, i) => x === '-' ? <hr key={i} /> : <button key={x.name} role={x.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={x.on} className={x.danger ? 'danger' : ''} disabled={x.off} onClick={() => { if (!x.stay) close(); x.act(); }}>
       {x.on !== undefined ? <span style={{ width: 16, height: 16 }}>{x.on && <Icon name="check" size={16} />}</span> : x.icon ? <Icon name={x.icon} size={16} /> : <span style={{ width: 16 }} />}{x.name}{x.key && <kbd>{x.key}</kbd>}</button>)}
-  </div>;
+  </div></>;
 }

@@ -18,13 +18,16 @@ type Drag =
   | { kind: 'erase' }
   /** Pressed, with nothing to drag. */
   | { kind: 'held' }
+  /** A finger moving the crosshair to where the next point should go. */
+  | { kind: 'aim'; from: XY; base: XY | null; moved: boolean }
   | { kind: 'box'; from: XY; to: XY; keep: string[] }
-  | { kind: 'reshape'; d: Drawing; handle: number; from: XY; moved: boolean }
+  | { kind: 'reshape'; d: Drawing; handle: number; from: XY; off: XY; moved: boolean }
   | { kind: 'move'; items: Moving[]; from: XY; moved: boolean; hit: Drawing }
   | { kind: 'level'; id: string; price: number };
 
 const ses = useSession, cfg = useSettings;
-const LONG_PRESS = 500, SLOP = 3;
+const LONG_PRESS = 500, DOUBLE_TAP = 320, SLOP = 3, TOUCH_SLOP = 8;
+const far = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** Every way of touching a drawing goes through here: pointer, keyboard, menus and the toolbar. */
 export class DrawingController {
@@ -39,6 +42,14 @@ export class DrawingController {
   private clip: { symbol: string; anchor: number; items: { d: Drawing; q: XY[] }[]; times: number } | null = null;
   private press: ReturnType<typeof setTimeout> | undefined;
   private bar: HTMLElement | null = null;
+  /** The last press came from a finger, which needs bigger targets and never hovers. */
+  touch = false;
+  /** Where a finger has moved the crosshair to, and whether the next tap puts a point there. */
+  private aim: XY | null = null;
+  private aimed = false;
+  /** A press that has not moved yet, so it may turn out to be a tap. */
+  private tap: { p: XY; hit: Drawing | null; at: number } | null = null;
+  private lastTap: { p: XY; at: number } | null = null;
 
   constructor(private e: ChartEngine) {}
 
@@ -170,7 +181,7 @@ export class DrawingController {
     const d = this.draft, q = d && TOOLS[d.tool].clicks === Infinity && this.e.xy(d);
     if (!d || !q) return false;
     // Drops the point that follows the pointer, and repeats left by a double-click.
-    const pts = d.pts.slice(0, -1).filter((_, i) => !i || Math.hypot(q[i].x - q[i - 1].x, q[i].y - q[i - 1].y) > SLOP);
+    const pts = d.pts.slice(0, -1).filter((_, i) => !i || far(q[i], q[i - 1]) > (this.touch ? 16 : SLOP));
     if (pts.length > 1) this.finish({ ...d, pts, ...(closed && { closed }) }); else this.cancel();
     return true;
   }
@@ -193,13 +204,15 @@ export class DrawingController {
     if (d.tool === 'measure') this.measure = d; else this.save([...this.list(), d]);
     if (cfg.getState().hideAll) cfg.getState().set({ hideAll: false });
     if (!cfg.getState().stay || d.tool === 'measure') ses.getState().set({ tool: null, preset: null });
+    this.aim = null; this.aimed = false;
     this.select(d.tool === 'measure' || cfg.getState().stay ? [] : [d.id]);
+    if (startText(d.tool) && !cfg.getState().stay) ses.getState().set({ typing: true });
   }
   /** Drops any half-finished gesture and puts things back. Returns false when there was none. */
   cancel() {
     const busy = !!(this.drag || this.draft || this.measure);
     clearTimeout(this.press);
-    this.drag = null; this.draft = null; this.measure = null;
+    this.drag = null; this.draft = null; this.measure = null; this.tap = null; this.aim = null; this.aimed = false; this.tell();
     this.e.syncLevels(); this.e.repaint();
     return busy;
   }
@@ -211,7 +224,16 @@ export class DrawingController {
     // Boxes come after lines so whatever is drawn inside a zone stays reachable, and locked drawings come last.
     const rank = (d: Drawing) => (d.locked ? 4 : 0) + (TOOLS[d.tool].area || d.closed ? 2 : 0) + (sel.includes(d.id) ? 0 : 1);
     const list = this.visible().reverse().sort((a, b) => rank(a) - rank(b)).flatMap((d) => { const q = this.e.xy(d); return q ? [{ d, q }] : []; });
-    const grab = ({ d, q }: { d: Drawing; q: XY[] }) => (this.locked(d) ? [] : handles(d, q, w)).findIndex((a) => Math.hypot(a.x - p.x, a.y - p.y) < 9);
+    const grab = ({ d, q }: { d: Drawing; q: XY[] }) => {
+      if (this.locked(d)) return -1;
+      const all = handles(d, q, w), xs = all.map((a) => a.x), ys = all.map((a) => a.y);
+      // Fingers get a wide reach, but on a small drawing it shrinks so the middle can still be dragged.
+      const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys), inside = p.x > left && p.x < right && p.y > top && p.y < bottom;
+      const reach = !this.touch ? 9 : inside && all.length > 2 ? Math.max(9, Math.min(24, Math.min(right - left, bottom - top) / 3)) : Math.max(9, Math.min(24, Math.hypot(right - left, bottom - top) / 4 || 24));
+      let best = -1, gap = reach;
+      all.forEach((a, i) => { const n = far(a, p); if (n < gap) { gap = n; best = i; } });
+      return best;
+    };
     if (sel.length === 1) { const x = list.find((k) => k.d.id === sel[0]), handle = x ? grab(x) : -1; if (handle >= 0) return { d: x!.d, handle }; }
     for (const x of list) {
       const handle = grab(x);
@@ -224,17 +246,26 @@ export class DrawingController {
     clearTimeout(this.press);
     // Control-click is a right-click on a Mac.
     if (ev.button !== 0 || ev.ctrlKey || !this.e.ready()) return;
-    if (!ev.isPrimary) { this.cancel(); return; }
+    const { tool, replay, pointer, selected } = ses.getState();
+    this.touch = ev.pointerType === 'touch';
+    // A second finger pinches the chart. A drawing in progress waits for it.
+    if (!ev.isPrimary) { this.tap = null; if (tool && tool !== 'brush') this.drag = null; else this.cancel(); return; }
     const p = this.e.local(ev);
     if (!p) return;
     this.pointer = p; this.measure = null;
-    const { tool, replay, pointer, selected } = ses.getState();
-    if (replay === 'pick') return this.e.pickBar(p);
-    if (tool) return this.begin(tool, p);
+    // With a finger the chart can still be panned to find the bar, and a tap chooses it.
+    if (replay === 'pick') { if (this.touch) this.tap = { p, hit: null, at: ev.timeStamp }; else this.e.pickBar(p); return; }
+    if (tool) { if (this.touch && tool !== 'brush') this.drag = { kind: 'aim', from: p, base: this.aim, moved: false }; else this.begin(tool, p); return; }
 
     const hit = this.pick(p);
     if (pointer === 'eraser') { this.drag = { kind: 'erase' }; if (hit && !this.locked(hit.d)) this.remove([hit.d.id]); return; }
-    if (hit && ev.pointerType === 'touch') this.press = setTimeout(() => { this.drag = null; this.openMenu(hit.d, ev.clientX, ev.clientY); }, LONG_PRESS);
+    if (this.touch) {
+      this.tap = { p, hit: hit?.d ?? null, at: ev.timeStamp };
+      this.e.holdCrosshair(!hit);
+      if (hit) this.press = setTimeout(() => { this.drag = null; this.tap = null; this.openMenu(hit.d, ev.clientX, ev.clientY); }, LONG_PRESS);
+      // Dragging across something that is not selected pans the chart, so a big zone never gets moved by accident.
+      if (hit && (!selected.includes(hit.d.id) || ses.getState().multi)) return;
+    }
     if (ev.shiftKey || ev.metaKey) {
       if (!hit) { if (ev.shiftKey) this.drag = { kind: 'box', from: p, to: p, keep: selected }; return; }
       const mates = this.mates(hit.d);
@@ -247,7 +278,7 @@ export class DrawingController {
       if (reshape || !selected.includes(hit.d.id)) this.select(reshape ? [hit.d.id] : this.mates(hit.d));
       // A locked drawing can be selected, but the press still reaches the chart so it pans.
       if (this.locked(hit.d)) return;
-      this.drag = reshape ? { kind: 'reshape', d: hit.d, handle: hit.handle, from: p, moved: false } : {
+      this.drag = reshape ? { kind: 'reshape', d: hit.d, handle: hit.handle, from: p, off: this.offset(hit, p), moved: false } : {
         kind: 'move', from: p, moved: false, hit: hit.d,
         items: this.picked().filter((d) => !this.locked(d)).flatMap((d) => { const q = this.e.xy(d); return q ? [{ d, idx: d.pts.map((a) => this.e.indexOf(a.t)), ys: q.map((a) => a.y) }] : []; }),
       };
@@ -255,15 +286,50 @@ export class DrawingController {
     }
     const level = this.e.levelAt(p);
     if (level) { this.drag = { kind: 'level', id: level.id, price: level.price }; return; }
-    this.select([]);
+    if (!this.touch) this.select([]);
   };
+  /** A finger rarely lands on the exact centre of a handle, so the gap is kept and nothing jumps. */
+  private offset(hit: { d: Drawing; handle: number }, p: XY): XY {
+    const q = this.touch && this.e.xy(hit.d), a = q && handles(hit.d, q, this.e.size().w)[hit.handle];
+    return a ? { x: a.x - p.x, y: a.y - p.y } : { x: 0, y: 0 };
+  }
+  /** Tells the page how far along a drawing is, so it can say what to do next. */
+  private tell() {
+    const n = this.draft ? this.draft.pts.length - 1 : 0, now = ses.getState().step;
+    if (now.n !== n || now.aimed !== this.aimed) ses.getState().set({ step: { n, aimed: this.aimed } });
+  }
+  /** Puts a point where the crosshair was moved to, or where the finger tapped if it was not moved. */
+  private place(from: XY, at: number) {
+    const tool = ses.getState().tool, p = this.aimed && this.aim ? this.aim : from, last = this.lastTap;
+    if (!tool) return;
+    this.lastTap = { p: from, at };
+    if (this.draft && TOOLS[tool].clicks === Infinity && last && at - last.at < DOUBLE_TAP && far(last.p, from) < 30) { this.finishPath(); return; }
+    this.aim = p; this.aimed = false;
+    this.begin(tool, p);
+    this.release();
+    this.tell();
+  }
+  private tapped({ p, hit, at }: { p: XY; hit: Drawing | null; at: number }) {
+    const { selected, replay, multi } = ses.getState(), last = this.lastTap;
+    if (replay === 'pick') return this.e.pickBar(p);
+    if (last && at - last.at < DOUBLE_TAP && far(last.p, p) < 30) {
+      this.lastTap = null;
+      if (hit) this.open(hit); else { this.e.clearInspect(); this.e.resetView(); }
+      return;
+    }
+    this.lastTap = { p, at };
+    if (hit && multi) { const ids = this.mates(hit); this.select(selected.includes(hit.id) ? selected.filter((id) => !ids.includes(id)) : [...selected, ...ids]); }
+    else if (hit) { if (!selected.includes(hit.id)) this.select(this.mates(hit)); }
+    else if (selected.length) { this.select([]); ses.getState().set({ multi: false }); }
+    else this.e.inspect(p);
+  }
 
   private begin(tool: ToolId, p: XY) {
     const at = this.e.pointAt(p);
     if (!at) return;
     if (this.draft) {
       const start = this.e.xy(this.draft)?.[0];
-      if (this.draft.tool === 'polyline' && this.draft.pts.length > 3 && start && Math.hypot(start.x - p.x, start.y - p.y) < 9) { this.finishPath(true); return; }
+      if (this.draft.tool === 'polyline' && this.draft.pts.length > 3 && start && far(start, p) < (this.touch ? 20 : 9)) { this.finishPath(true); return; }
       this.draft = tidy({ ...this.draft, pts: [...this.draft.pts.slice(0, -1), at] }, 0);
       this.drag = { kind: 'create', d: this.draft, from: p, moved: true, first: false };
       return;
@@ -287,19 +353,30 @@ export class DrawingController {
   }
 
   move = (ev: PointerEvent) => {
-    const p = this.e.local(ev), g = this.drag;
+    const p = this.e.local(ev), g = this.drag, touch = ev.pointerType === 'touch';
+    if (touch && !ev.isPrimary) return;
     this.pointer = p;
     if (!this.e.ready()) return;
+    if (this.tap && (!p || far(this.tap.p, p) > TOUCH_SLOP)) { this.tap = null; clearTimeout(this.press); }
     if (!g) {
-      if (this.draft && p) {
-        const at = this.e.pointAt(p);
-        if (at) this.draft = tidy({ ...this.draft, pts: [...this.draft.pts.slice(0, -1), at] }, 0);
-        this.e.repaint();
-      } else if (ev.target instanceof Node && this.e.el.contains(ev.target)) this.hovering(p, ev.buttons === 0);
+      if (touch) return;
+      if (this.draft && p) this.follow(p);
+      else if (ev.target instanceof Node && this.e.el.contains(ev.target)) this.hovering(p, ev.buttons === 0);
       return;
     }
     if ('from' in g && p && Math.hypot(p.x - g.from.x, p.y - g.from.y) > (ev.pointerType === 'touch' ? 8 : SLOP)) clearTimeout(this.press);
     if (!p || g.kind === 'place' || g.kind === 'held') return;
+    if (g.kind === 'aim') {
+      if (!g.moved && far(p, g.from) <= TOUCH_SLOP) return;
+      g.moved = true;
+      // The first drag starts with the crosshair above the finger, where it can be seen.
+      g.base ??= { x: g.from.x, y: g.from.y - 60 };
+      const { w, h } = this.e.size(), clamp = (v: number, max: number) => Math.max(1, Math.min(max - 1, v));
+      this.aim = { x: clamp(g.base.x + p.x - g.from.x, w), y: clamp(g.base.y + p.y - g.from.y, h) }; this.aimed = true;
+      if (this.draft) this.follow(this.aim);
+      this.tell(); this.e.repaint();
+      return;
+    }
     if (g.kind === 'erase') { const hit = this.pick(p); if (hit && !this.locked(hit.d)) this.remove([hit.d.id]); return; }
     if (g.kind === 'level') { const price = this.e.priceAt(p.y); if (price !== null) { g.price = price; this.e.previewLevel(g.id, price); } return; }
     if (g.kind === 'brush') { const at = this.e.pointAt(p, false); if (at) { g.d.pts.push(at); this.e.repaint(); } return; }
@@ -309,14 +386,14 @@ export class DrawingController {
       const found = this.visible().filter((d) => { const q = this.e.xy(d); return q && touches(d, q, env, a, b); }).flatMap((d) => this.mates(d));
       return this.select([...new Set([...g.keep, ...found])]);
     }
-    if (Math.hypot(p.x - g.from.x, p.y - g.from.y) > SLOP) g.moved = true;
+    if (far(p, g.from) > (touch ? TOUCH_SLOP : SLOP)) g.moved = true;
     if (!g.moved) return;
     if (g.kind === 'move') {
       const bars = this.e.barAt(p.x) - this.e.barAt(g.from.x), dy = p.y - g.from.y;
       for (const m of g.items) m.d = { ...m.d, pts: m.idx.map((i, k) => ({ t: this.e.timeOf(Math.round(i) + bars), p: this.e.priceAt(m.ys[k] + dy) ?? m.d.pts[k].p })) };
       return this.e.repaint();
     }
-    const at = this.e.pointAt(p);
+    const at = this.e.pointAt(g.kind === 'reshape' ? { x: p.x + g.off.x, y: p.y + g.off.y } : p);
     if (!at) return;
     if (g.kind === 'create') this.draft = g.d = tidy({ ...g.d, pts: [...g.d.pts.slice(0, -1), at] }, 0);
     else {
@@ -326,6 +403,13 @@ export class DrawingController {
     }
     this.e.repaint();
   };
+
+  /** The unplaced point of a drawing in progress goes along. */
+  private follow(p: XY) {
+    const at = this.e.pointAt(p);
+    if (at && this.draft) this.draft = tidy({ ...this.draft, pts: [...this.draft.pts.slice(0, -1), at] }, 0);
+    this.e.repaint();
+  }
 
   private hovering(p: XY | null, free: boolean) {
     const { tool, replay, pointer } = ses.getState(), hit = p && !tool && replay !== 'pick' && free ? this.pick(p) : null;
@@ -342,10 +426,18 @@ export class DrawingController {
 
   up = (ev: PointerEvent) => {
     clearTimeout(this.press);
+    if (!ev.isPrimary) return;
+    const g = this.drag, tap = this.tap;
+    this.tap = null;
+    if (ev.type === 'pointercancel') { if (g) this.cancel(); return; }
+    if (g?.kind === 'aim') { this.drag = null; if (!g.moved) this.place(g.from, ev.timeStamp); return; }
+    this.release();
+    if (tap && ev.timeStamp - tap.at < LONG_PRESS) this.tapped(tap);
+  };
+  private release() {
     const g = this.drag;
     if (!g) return;
     this.drag = null;
-    if (ev.type === 'pointercancel') { this.cancel(); return; }
     if (g.kind === 'level') this.e.dropLevel(g.id, g.price);
     else if (g.kind === 'place') this.finish(g.d);
     else if (g.kind === 'brush') g.d.pts.length > 2 ? this.finish(g.d) : this.cancel();
@@ -361,11 +453,13 @@ export class DrawingController {
       else this.select(this.mates(g.hit));
     }
     this.e.repaint();
-  };
+  }
 
   leave = () => { this.pointer = null; this.e.repaint(); };
 
   doubleClick = (ev: MouseEvent) => {
+    // Fingers have their own double-tap, because phones do not all report one.
+    if (this.touch) return;
     if (this.finishPath()) return;
     const p = this.e.local(ev), { tool, pointer, replay } = ses.getState(), hit = p && !tool && pointer !== 'eraser' && replay !== 'pick' && !ev.shiftKey && this.pick(p);
     if (hit) this.open(hit.d);
@@ -380,7 +474,7 @@ export class DrawingController {
     const p = this.e.local(ev);
     if (!p || !this.e.ready()) return;
     ev.preventDefault();
-    if (ses.getState().replay === 'pick') return;
+    if (this.touch || ses.getState().replay === 'pick') return;
     if (ses.getState().tool || this.draft) { this.cancel(); ses.getState().set({ tool: null, preset: null }); return; }
     const hit = this.pick(p);
     if (hit) this.openMenu(hit.d, ev.clientX, ev.clientY);
@@ -410,6 +504,12 @@ export class DrawingController {
         const x = d.tool === 'hline' ? env.w / 2 : p.x, y = d.tool === 'vline' ? 60 : p.y;
         box.left = Math.min(box.left, x); box.right = Math.max(box.right, x); box.top = Math.min(box.top, y - pad); box.bottom = Math.max(box.bottom, y + pad);
       }
+    }
+    if (this.aim && ses.getState().tool) {
+      const { x, y } = this.aim;
+      ctx.save(); ctx.strokeStyle = C.accent; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, env.h); ctx.moveTo(0, y); ctx.lineTo(env.w, y); ctx.stroke();
+      ctx.setLineDash([]); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     }
     if (g?.kind === 'box') {
       ctx.fillStyle = alpha(C.accent, 0.1); ctx.strokeStyle = C.accent; ctx.lineWidth = 1;

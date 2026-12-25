@@ -53,6 +53,7 @@ export function startQuotes() {
   stopQuotes = () => { stop(); clearInterval(timer); stopQuotes = null; };
 }
 
+export const quoteOf = (id: string) => quotes.get(id);
 export const lastPrice = (id: string) => quotes.get(id)?.last ?? null;
 export function onAnyTick(f: (id: string, price: number) => void) { anyTick.add(f); return () => { anyTick.delete(f); }; }
 

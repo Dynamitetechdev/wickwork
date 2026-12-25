@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { checkAlert, checkDrawing } from '@/lib/alerts';
 import { ChartEngine, type Legend } from '@/lib/engine';
 import { onAnyTick, startQuotes } from '@/lib/feed';
+import { useMobile } from '@/lib/mobile';
+import { notify, prepareNotices } from '@/lib/notify';
 import { INDICATORS } from '@/lib/indicators';
 import { useSession, useSettings } from '@/lib/store';
 import { fmt, getSymbol } from '@/lib/symbols';
@@ -17,6 +19,9 @@ import Icon from './Icon';
 import Panel from './Panel';
 import Toolbar, { armTool } from './Toolbar';
 import Watchlist from './Watchlist';
+import { ArmedBar, Dock, FocusExit, Header, Nav, Probe, ReplayBar, SelectBar, Times } from './mobile/ChartTab';
+import Pages from './mobile/Pages';
+import Sheets from './mobile/Sheets';
 
 const compactFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 const compact = (v: number) => compactFormat.format(v);
@@ -38,7 +43,7 @@ function watchAlerts(id: string, price: number) {
   const { alerts, drawings, set } = useSettings.getState();
   let changed = false;
   const next = alerts.map((a) => {
-    if (a.symbol !== id || a.firedAt) return a;
+    if (a.symbol !== id || a.firedAt || a.paused) return a;
     const d = a.drawing ? drawings[id]?.find((x) => x.id === a.drawing) : null;
     if (a.drawing && !d) return a;
     const { side, fired } = d ? checkDrawing(a, d, price, Date.now() / 1000) : checkAlert(a, price);
@@ -47,14 +52,14 @@ function watchAlerts(id: string, price: number) {
     if (fired) {
       const title = d ? `${a.symbol} touched ${nameOf(d)}` : `${a.symbol} crossed ${fmt(a.price, getSymbol(id).digits)}`, body = (!d && a.note) || `Now ${fmt(price, getSymbol(id).digits)}`;
       useSession.getState().toast(title, body); chime();
-      try { if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body, tag: a.id }); } catch { /* unsupported on some phones */ }
+      void notify(title, body, a.id);
     }
     return { ...a, side, firedAt: fired ? Date.now() : null };
   });
   if (changed) set({ alerts: next });
 }
 
-function TopBar({ engine, onList }: { engine: ChartEngine; onList: () => void }) {
+function TopBar({ engine }: { engine: ChartEngine }) {
   const { symbol, tf, style, log, watchOpen, set } = useSettings(), replay = useSession((s) => s.replay), smc = useSettings((s) => s.smc.on), ses = useSession((s) => s.set);
   const shoot = () => {
     const a = document.createElement('a');
@@ -73,8 +78,7 @@ function TopBar({ engine, onList }: { engine: ChartEngine; onList: () => void })
     <button className="btn" aria-pressed={log} onClick={() => set({ log: !log })} title="Logarithmic price scale">Log</button>
     <button className="icon" title="Reset view" aria-label="Reset view" onClick={() => engine.resetView()}><Icon name="fit" /></button>
     <button className="icon" title="Save chart image" aria-label="Save chart image" onClick={shoot}><Icon name="camera" /></button>
-    <button className="icon only-large" aria-pressed={watchOpen} title={`${watchOpen ? 'Hide' : 'Show'} watchlist (W)`} aria-label="Show watchlist" onClick={() => set({ watchOpen: !watchOpen })}><Icon name="side" /></button>
-    <button className="icon only-small" aria-label="Watchlist" onClick={onList}><Icon name="list" /></button>
+    <button className="icon" aria-pressed={watchOpen} title={`${watchOpen ? 'Hide' : 'Show'} watchlist (W)`} aria-label="Show watchlist" onClick={() => set({ watchOpen: !watchOpen })}><Icon name="side" /></button>
   </header>;
 }
 
@@ -160,11 +164,11 @@ function Replay({ engine }: { engine: ChartEngine }) {
 
 export default function Workspace() {
   const host = useRef<HTMLDivElement>(null), legend = useRef<HTMLDivElement>(null);
-  const [engine, setEngine] = useState<ChartEngine | null>(null), [listOpen, setListOpen] = useState(false);
+  const [engine, setEngine] = useState<ChartEngine | null>(null), mobile = useMobile();
   const { symbol, tf, style, log, indicators, alerts, theme, up, down, grid, watchWidth, watchOpen, smc, hideAll, lockAll, account, risk } = useSettings();
   // Set before children paint, so canvas and CSS always agree.
   useMemo(() => applyTheme(theme, up, down), [theme, up, down]);
-  const { status, error, live, notice, tool, selected, replay, toasts, pointer } = useSession();
+  const { status, error, live, notice, tool, selected, replay, toasts, pointer, tab, focus, panel } = useSession();
 
   useEffect(() => {
     // The legend is written straight to the DOM so crosshair moves never go through React.
@@ -173,6 +177,8 @@ export default function Workspace() {
       if (!el) return;
       const digits = getSymbol(useSettings.getState().symbol).digits, put = (k: string, v: string) => { const n = el.querySelector(`[data-k="${k}"]`); if (n && n.textContent !== v) n.textContent = v; };
       if (!l) { el.querySelectorAll('[data-k]').forEach((n) => { n.textContent = ''; }); return; }
+      const now = document.querySelector('[data-last]');
+      if (now) now.textContent = fmt(l.last.close, digits);
       const { bar, prev, values } = l, d = bar.close - (prev?.close ?? bar.open), base = prev?.close ?? bar.open;
       put('o', fmt(bar.open, digits)); put('h', fmt(bar.high, digits)); put('l', fmt(bar.low, digits)); put('c', fmt(bar.close, digits));
       put('chg', `${d >= 0 ? '+' : '−'}${fmt(Math.abs(d), digits)} (${((d / base) * 100).toFixed(2)}%)`);
@@ -183,7 +189,7 @@ export default function Workspace() {
       }
     };
     const e = new ChartEngine(host.current!, write);
-    setEngine(e); startQuotes();
+    setEngine(e); startQuotes(); prepareNotices();
     const off = onAnyTick(watchAlerts);
     window.addEventListener('pointerdown', unlockAudio);
     return () => { off(); window.removeEventListener('pointerdown', unlockAudio); e.destroy(); setEngine(null); };
@@ -193,7 +199,7 @@ export default function Workspace() {
   useEffect(() => { engine?.setStyle(style); }, [engine, style]);
   useEffect(() => { engine?.setLog(log); }, [engine, log]);
   useEffect(() => { engine?.setIndicators(indicators); }, [engine, indicators]);
-  useEffect(() => { void engine?.load(symbol, tf); setListOpen(false); }, [engine, symbol, tf]);
+  useEffect(() => { void engine?.load(symbol, tf); }, [engine, symbol, tf]);
   useEffect(() => { engine?.syncLevels(); }, [engine, alerts]);
   const waiting = alerts.some((a) => !a.firedAt);
   useEffect(() => { if (waiting) prepareAudio(); }, [waiting]);
@@ -214,7 +220,7 @@ export default function Workspace() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if ((e.key === 'Escape' || e.key === 'Enter') && draw.finishPath()) e.preventDefault();
       else if (e.key === 'Backspace' && draw.dropPoint()) e.preventDefault();
-      else if (e.key === 'Escape') { if (draw.cancel() && !s.tool) return; s.set({ tool: null, preset: null, pointer: 'cross', selected: [] }); if (s.replay === 'pick') engine.exitReplay(); }
+      else if (e.key === 'Escape') { if (draw.cancel() && !s.tool) return; s.set({ tool: null, preset: null, pointer: 'cross', selected: [], multi: false, focus: false }); if (s.replay === 'pick') engine.exitReplay(); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && chosen) draw.remove(s.selected);
       else if (e.key === 'Enter' && s.selected.length === 1 && (el === document.body || host.current?.contains(el))) { e.preventDefault(); draw.open(draw.picked()[0]); }
       // Left and right belong to replay while it runs.
@@ -231,11 +237,21 @@ export default function Workspace() {
     return () => window.removeEventListener('keydown', key, true);
   }, [engine]);
 
+  // Lifts sheets above the keyboard on phones that lay it over the page.
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!mobile || !view) return;
+    const fit = () => document.documentElement.style.setProperty('--keyboard', `${Math.max(0, Math.round(window.innerHeight - view.height - view.offsetTop))}px`);
+    view.addEventListener('resize', fit); view.addEventListener('scroll', fit);
+    return () => { view.removeEventListener('resize', fit); view.removeEventListener('scroll', fit); document.documentElement.style.removeProperty('--keyboard'); };
+  }, [mobile]);
+
   const info = getSymbol(symbol);
-  return <div className={`app${listOpen ? ' list-open' : ''}${watchOpen ? '' : ' watch-closed'}`} style={{ '--watch': watchOpen ? `${watchWidth}px` : '0px' } as React.CSSProperties}>
-    {engine ? <TopBar engine={engine} onList={() => setListOpen(!listOpen)} /> : <header className="top" />}
-    {engine ? <Toolbar engine={engine} /> : <div className="tools" />}
-    <main>
+  // Both layouts keep <main> in the same place, so the chart carries on when a window changes from one to the other.
+  return <div className={`app${mobile ? ' mobile' : ''}${mobile && focus ? ' focus' : ''}${watchOpen ? '' : ' watch-closed'}`} style={{ '--watch': watchOpen ? `${watchWidth}px` : '0px' } as React.CSSProperties}>
+    {mobile ? <Header /> : engine ? <TopBar engine={engine} /> : <header className="top" />}
+    {mobile ? <Times /> : engine ? <Toolbar engine={engine} /> : <div className="tools" />}
+    <main inert={mobile && tab !== 'chart'}>
       <div className="stage">
         <div className="chart" ref={host} data-cursor="" />
         <div className="legend" ref={legend}>
@@ -243,20 +259,20 @@ export default function Workspace() {
           <div className="ohlc num">{[['O', 'o'], ['H', 'h'], ['L', 'l'], ['C', 'c']].map(([a, k]) => <span key={k}><em>{a}</em><span data-k={k} /></span>)}<span data-k="chg" /></div>
           {indicators.filter((i) => !i.hidden).map((i) => <button key={i.id} className="chip num" onClick={() => useSession.getState().set({ dialog: 'indicators' })}><span style={{ color: i.type === 'volume' ? C.muted : ink(i.color) }}>{INDICATORS[i.type].name} {i.params.join(' ')}</span><span data-k={i.id} /></button>)}
         </div>
-        {engine && <DrawingBar engine={engine} />}
+        {engine && (mobile ? <><Probe engine={engine} />{focus && <FocusExit />}</> : <DrawingBar engine={engine} />)}
         {notice && <div className="float notice" role="status">{notice}<button className="icon" aria-label="Dismiss" onClick={() => useSession.getState().set({ notice: '' })}><Icon name="close" size={14} /></button></div>}
         {status === 'loading' && <div className="cover">Loading {symbol}…</div>}
         {status === 'error' && <div className="cover solid"><p>Couldn’t load {symbol} {tf}. {error}.</p><button className="btn primary" onClick={() => void engine?.load(symbol, tf)}>Try again</button></div>}
       </div>
-      {engine && <Ranges engine={engine} />}
-      {engine && <Replay engine={engine} />}
+      {engine && !mobile && <Ranges engine={engine} />}
+      {engine && (mobile ? <ReplayBar engine={engine} /> : <Replay engine={engine} />)}
       {engine && <Panel engine={engine} />}
+      {engine && mobile && (selected.length ? <SelectBar engine={engine} /> : tool ? <ArmedBar engine={engine} /> : !focus && !panel && replay !== 'pick' && <Dock engine={engine} />)}
     </main>
-    <Watchlist engine={engine} />
-    <WatchHandle />
+    {mobile ? <>{engine && tab !== 'chart' && <Pages engine={engine} />}<Nav />{engine && <Sheets engine={engine} />}</> : <><Watchlist engine={engine} /><WatchHandle /></>}
     <Dialogs />
     {engine && <DrawingSettings engine={engine} />}
     {engine && <DrawingMenu engine={engine} />}
-    <div className="toasts" aria-live="assertive">{toasts.map((t) => <div key={t.id} className="toast"><Icon name="bell" /><div><b>{t.title}</b><span>{t.body}</span></div></div>)}</div>
+    <div className="toasts" aria-live="assertive">{toasts.map((t) => <div key={t.id} className="toast" onClick={() => useSession.getState().set({ toasts: useSession.getState().toasts.filter((x) => x !== t) })}><Icon name="bell" /><div><b>{t.title}</b><span>{t.body}</span></div></div>)}</div>
   </div>;
 }

@@ -53,6 +53,14 @@ export const levelsOf = (d: Drawing): Level[] => d.levels ?? (TOOLS[d.tool].leve
 export const nameOf = (d: Drawing) => d.name || d.text || TOOLS[d.tool].name;
 export const startText = (t: ToolId) => (({ text: 'Text', note: 'Note', comment: 'Comment', callout: 'Callout', signpost: 'Event', flag: 'Flag' }) as Partial<Record<ToolId, string>>)[t];
 
+/** What to do next when drawing with a finger. `n` points are down already. */
+export function touchHint(tool: ToolId, n: number, aimed: boolean): string {
+  const all = TOOLS[tool].clicks;
+  if (all === 0) return 'Press and draw';
+  if (aimed) return all === Infinity && n > 1 ? 'Tap to add this point' : 'Tap the chart to place it here';
+  if (all === Infinity) return n ? 'Tap or drag to the next point' : 'Tap the first point, or drag to aim';
+  return all === 1 ? 'Tap the chart, or drag to aim' : `Point ${n + 1} of ${all}: tap, or drag to aim`;
+}
 export function hintFor(tool: ToolId): string {
   const n = TOOLS[tool].clicks;
   if (tool === 'bars') return 'Drag across the candles to copy';
@@ -61,7 +69,7 @@ export function hintFor(tool: ToolId): string {
 }
 
 /** Ready-made smart money markings: a normal tool with its look and label filled in. */
-export type Preset = { id: string; name: string; section: string; tool: ToolId; style: Style };
+export type Preset = { /** Also the key used to pin it. */ id: string; name: string; section: string; tool: ToolId; style: Style };
 const seg = (text: string, name: string, color: string, dash?: Style['dash']): Omit<Preset, 'id' | 'section'> => ({ name, tool: 'hseg', style: { color, width: 1, dash, text } });
 const tag = (text: string, name: string, tool: 'up' | 'down'): Omit<Preset, 'id' | 'section'> => ({ name, tool, style: { color: tool === 'up' ? GREEN : RED, width: 1, text } });
 const zone = (text: string, name: string, color: string, more: Partial<Style> = {}): Omit<Preset, 'id' | 'section'> => ({ name, tool: 'rect', style: { color, width: 1, fill: 0.16, extend: true, track: true, align: 'end', text, ...more } });
