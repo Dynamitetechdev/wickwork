@@ -5,7 +5,7 @@ import { useQuote } from '@/lib/feed';
 import { isTouch } from '@/lib/mobile';
 import { useSession, useSettings, type Tab } from '@/lib/store';
 import { canLabel, familyOf } from '@/lib/styles';
-import { fmt, getSymbol } from '@/lib/symbols';
+import { everySeconds, fmt, getSymbol, sourceName } from '@/lib/symbols';
 import { ink } from '@/lib/theme';
 import { PRESETS, TOOLS, hintFor, touchHint } from '@/lib/tools';
 import { TIMEFRAMES, type ToolId } from '@/lib/types';
@@ -23,12 +23,12 @@ export function Nav() {
 }
 
 export function Header() {
-  const symbol = useSettings((s) => s.symbol), q = useQuote(symbol), { live, status, replay, set } = useSession(), s = getSymbol(symbol);
+  const symbol = useSettings((s) => s.symbol), q = useQuote(symbol), { live, status, replay, source, set } = useSession(), s = getSymbol(symbol);
   const change = q ? q.last - q.prev : 0, now = q && replay === 'off';
   return <header className="m-head">
     <button className="m-symbol" onClick={() => open('symbol')} aria-label={`${symbol}, change symbol`}>
       <span><b>{symbol}</b><Icon name="chevron" size={14} /></span>
-      <small className={live && replay === 'off' ? 'up' : ''}>{replay !== 'off' ? 'Replay' : live ? (s.source === 'binance' ? 'Binance · Live' : 'Yahoo · every 15 s') : status === 'ready' ? 'Connecting…' : s.name}</small>
+      <small className={live && replay === 'off' ? 'up' : ''}>{replay !== 'off' ? 'Replay' : live ? `${sourceName(symbol, source)} · ${source === 'binance' ? 'Live' : `every ${everySeconds(source)} s`}` : status === 'ready' ? 'Connecting…' : s.name}</small>
     </button>
     <span className="gap" />
     {/* In replay today's price would give the future away, so the chart writes its own latest close here. */}

@@ -12,7 +12,7 @@ import { DrawingController } from './interaction.ts';
 import { detect, type Smc } from './smc.ts';
 import { paintSmc } from './smcPaint.ts';
 import { freshPaper, useSession, useSettings, type Paper, type Pointer } from './store.ts';
-import { getSymbol } from './symbols.ts';
+import { getSymbol, type Source } from './symbols.ts';
 import { C, FONT, alpha, ink } from './theme.ts';
 import { TF_SECONDS, type Bar, type ChartStyle, type Drawing, type Point, type Side, type Timeframe, type Trade } from './types.ts';
 
@@ -42,6 +42,7 @@ export class ChartEngine {
   private stopFeed: (() => void) | null = null;
   private loadingOlder: Promise<number> | null = null;
   private noMore = false;
+  private source: Source = 'binance';
   private pendingSpan: number | null = null;
   private staged = 0;
   private themeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -116,11 +117,11 @@ export class ChartEngine {
     this.draw.cancel();
     ses.getState().set({ status: 'loading', error: '', selected: [], menu: null, live: false, notice: '' });
     try {
-      const bars = await fetchBars(symbol, tf);
+      const { bars, source, more } = await fetchBars(symbol, tf);
       if (token !== this.token) return;
       if (!bars.length) throw new Error('No prices for this timeframe');
       this.symbol = symbol; this.tf = tf; this.all = bars; this.loadingOlder = null;
-      this.noMore = getSymbol(symbol).source === 'yahoo';
+      this.noMore = !more; this.source = source;
       const digits = getSymbol(symbol).digits;
       this.main.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove: 10 ** -digits } });
       this.chart.timeScale().applyOptions({ timeVisible: TF_SECONDS[tf] < 86400 });
@@ -138,8 +139,8 @@ export class ChartEngine {
       this.renderAll();
       this.resetView();
       const span = this.pendingSpan; this.pendingSpan = null;
-      ses.getState().set({ status: 'ready', atEnd: this.shown >= this.all.length });
-      this.stopFeed = followBars(symbol, tf, (b) => token === this.token && this.merge(b), (p) => token === this.token && this.tick(p),
+      ses.getState().set({ status: 'ready', atEnd: this.shown >= this.all.length, source });
+      this.stopFeed = followBars(symbol, tf, source, (b) => token === this.token && this.merge(b), (p) => token === this.token && this.tick(p),
         (live) => token === this.token && ses.getState().set({ live }));
       if (span !== null) void this.showSpan(span); else void this.loadOlder(4);
     } catch (e) {
@@ -158,10 +159,10 @@ export class ChartEngine {
       let older: Bar[] = [], done = false;
       try {
         for (let i = 0; i < pages && !done; i++) {
-          const page = await fetchBars(symbol, tf, { before: (older[0] ?? this.all[0]).time });
+          const { bars: page, more } = await fetchBars(symbol, tf, { before: (older[0] ?? this.all[0]).time, source: this.source });
           if (token !== this.token) return 0;
           older = page.concat(older);
-          done = page.length < 1000;
+          done = !more;
         }
       } catch { /* keep whatever arrived */ }
       if (token !== this.token || !older.length) { if (done && token === this.token) this.noMore = true; return 0; }

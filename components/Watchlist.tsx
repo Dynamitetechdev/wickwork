@@ -2,7 +2,7 @@
 import { memo, useEffect, useRef } from 'react';
 import { useQuote } from '@/lib/feed';
 import { useSession, useSettings } from '@/lib/store';
-import { GROUPS, fmt, getSymbol } from '@/lib/symbols';
+import { GROUPS, fmt, getSymbol, sourceName } from '@/lib/symbols';
 import type { ChartEngine } from '@/lib/engine';
 import Icon from './Icon';
 import Objects from './Objects';
@@ -37,7 +37,7 @@ function Details({ id }: { id: string }) {
       <h2>{id}</h2><p className="muted">{s.name}</p>
       {q && <><p className="big-price num">{fmt(q.last, s.digits)}</p>
         <p className={`num ${change >= 0 ? 'up' : 'down'}`}>{change >= 0 ? '+' : '−'}{fmt(Math.abs(change), s.digits)} ({((change / q.prev) * 100).toFixed(2)}%)</p></>}
-      <p className="muted">{s.source === 'binance' ? 'Binance spot, live, 24 h change' : 'Yahoo Finance, every 15 s, may be delayed'}</p>
+      <p className="muted">{s.source === 'binance' ? 'Binance spot, live, 24 h change' : !q ? '' : q.source === 'capital' ? 'Capital.com, every 5 s' : `${sourceName(id, q.source)}, every 15 s, may be delayed`}</p>
     </section>
   );
 }

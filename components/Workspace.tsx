@@ -7,7 +7,7 @@ import { useMobile } from '@/lib/mobile';
 import { notify, prepareNotices } from '@/lib/notify';
 import { INDICATORS } from '@/lib/indicators';
 import { useSession, useSettings } from '@/lib/store';
-import { fmt, getSymbol } from '@/lib/symbols';
+import { everySeconds, fmt, getSymbol, sourceName, type Source } from '@/lib/symbols';
 import { C, applyTheme, ink } from '@/lib/theme';
 import { TOOLS, TOOL_IDS, nameOf } from '@/lib/tools';
 import { TIMEFRAMES, type ChartStyle, type Timeframe } from '@/lib/types';
@@ -39,7 +39,10 @@ function chime() {
   });
 }
 
-function watchAlerts(id: string, price: number) {
+function watchAlerts(id: string, price: number, source: Source) {
+  const before = useSettings.getState();
+  // Two sources never quite agree. Changing from one to the other must not look like price crossing a line.
+  if (before.sources[id] !== source) before.set({ sources: { ...before.sources, [id]: source }, alerts: before.alerts.map((a) => (a.symbol === id && !a.firedAt ? { ...a, side: null } : a)) });
   const { alerts, drawings, set } = useSettings.getState();
   let changed = false;
   const next = alerts.map((a) => {
@@ -168,7 +171,7 @@ export default function Workspace() {
   const { symbol, tf, style, log, indicators, alerts, theme, up, down, grid, watchWidth, watchOpen, smc, hideAll, lockAll, account, risk } = useSettings();
   // Set before children paint, so canvas and CSS always agree.
   useMemo(() => applyTheme(theme, up, down), [theme, up, down]);
-  const { status, error, live, notice, tool, selected, replay, toasts, pointer, tab, focus, panel } = useSession();
+  const { status, error, live, notice, tool, selected, replay, toasts, pointer, tab, focus, panel, source } = useSession();
 
   useEffect(() => {
     // The legend is written straight to the DOM so crosshair moves never go through React.
@@ -255,7 +258,7 @@ export default function Workspace() {
       <div className="stage">
         <div className="chart" ref={host} data-cursor="" />
         <div className="legend" ref={legend}>
-          <div><strong>{info.name}</strong> <span className="muted">{tf}</span> <span className={live ? 'state live' : 'state'}>{replay !== 'off' ? 'Replay' : live ? (info.source === 'binance' ? 'Live' : 'Updates every 15 s') : status === 'ready' ? 'Connecting…' : ''}</span></div>
+          <div><strong>{info.name}</strong> <span className="muted">{tf}</span> <span className={live ? 'state live' : 'state'}>{replay !== 'off' ? 'Replay' : live ? (source === 'binance' ? 'Live' : `${sourceName(symbol, source)}, every ${everySeconds(source)} s`) : status === 'ready' ? 'Connecting…' : ''}</span></div>
           <div className="ohlc num">{[['O', 'o'], ['H', 'h'], ['L', 'l'], ['C', 'c']].map(([a, k]) => <span key={k}><em>{a}</em><span data-k={k} /></span>)}<span data-k="chg" /></div>
           {indicators.filter((i) => !i.hidden).map((i) => <button key={i.id} className="chip num" onClick={() => useSession.getState().set({ dialog: 'indicators' })}><span style={{ color: i.type === 'volume' ? C.muted : ink(i.color) }}>{INDICATORS[i.type].name} {i.params.join(' ')}</span><span data-k={i.id} /></button>)}
         </div>

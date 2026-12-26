@@ -11,7 +11,9 @@ For the smoothest result use `npm run build && npm start`.
 ## Data
 
 - Crypto: Binance public market data (spot), streamed live.
-- Forex, metals, indices: Yahoo Finance's unofficial chart endpoint, refreshed every 15 seconds. It may be delayed, and history is limited to about 7 days at 1m, 60 days at 5m/15m and 2 years at 1h/4h.
+- Forex, metals, indices: Capital.com when it is set up (see below), and Yahoo otherwise. A chart stays on the source it started with.
+- Yahoo is used for US30, US100, US500 and JP225 as futures, because the cash indices only trade a few hours a day. GER40 and UK100 have no free near-24-hour source, so they keep their overnight jumps until Capital.com is set up.
+- Yahoo Finance's unofficial chart endpoint, refreshed every 15 seconds. It may be delayed, and history is limited to about 7 days at 1m, 60 days at 5m/15m and 2 years at 1h/4h.
 
 Add symbols in `lib/symbols.ts`. Drawings, alerts and layout are saved in the browser.
 
@@ -52,3 +54,10 @@ Narrow screens, and phones held sideways, get their own layout (`components/mobi
 - Tap to select, hold for a menu, double-tap for settings. Dragging moves a drawing only once it is selected, so panning never shifts a zone by accident.
 - With a tool armed, tap to place a point, or drag to aim the crosshair first and then tap.
 - Alerts are checked while the app is open. Alerts that reach a closed app would need a server that watches prices, which this project does not have.
+
+## Capital.com prices
+
+1. Open a **demo** account at Capital.com and turn on two-factor sign-in.
+2. In Settings > API integrations, generate a key and give it its own password. Every Capital.com key can place trades, so use a demo account and not a funded one.
+3. Copy `.env.example` to `.env.local`, fill it in, and run `npm run check:capital`. It says which symbols were found.
+4. For the deployed site, add the same values as environment variables at your host. Anyone who can open the site then sees prices fetched with your key, so check Capital.com's terms or keep the site private.

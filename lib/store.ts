@@ -4,6 +4,7 @@ import { INDICATORS, type Indicator, type IndicatorType } from './indicators.ts'
 import type { ThemeName } from './theme.ts';
 import { SMC_DEFAULT, type SmcOptions } from './smc.ts';
 import { STARTERS } from './styles.ts';
+import type { Source } from './symbols.ts';
 import type { Alert, ChartStyle, Drawing, Position, Template, Timeframe, ToolId, Trade } from './types.ts';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
@@ -19,6 +20,7 @@ type Settings = {
   watchlist: string[]; listName: string; lists: { name: string; ids: string[] }[];
   /** Tools on the phone toolbar: a tool, or a smart money marking as `smc:id`. */ pins: string[];
   indicators: Indicator[]; drawings: Record<string, Drawing[]>; alerts: Alert[];
+  /** Where each symbol's price last came from. */ sources: Record<string, Source>;
   /** `using` is the template each tool draws with, by id. */
   templates: Template[]; using: Partial<Record<ToolId, string>>;
   /** Keep a drawing tool active after use. */
@@ -33,7 +35,7 @@ export const useSettings = create<Settings>()(persist((set) => ({
   watchlist: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'GOLD', 'SILVER', 'US30', 'US100', 'GER40', 'UK100', 'JP225', 'CHFJPY', 'AUDNZD', 'GBPAUD', 'EURCAD'],
   listName: 'Main', lists: [], pins: ['trend', 'hline', 'rect', 'fib', 'smc:Bullish OB'],
   indicators: [makeIndicator('volume'), makeIndicator('ema', [21]), makeIndicator('ema', [200], '#6FB7E9')],
-  drawings: {}, alerts: [], templates: STARTERS, using: {},
+  drawings: {}, alerts: [], sources: {}, templates: STARTERS, using: {},
   stay: false, lockAll: false, hideAll: false, account: 10000, risk: 1, smc: SMC_DEFAULT,
   set,
 }), { name: 'wickwork', version: 1 }));
@@ -49,7 +51,7 @@ export type MobileSheet = 'hub' | 'tools' | 'text' | 'look' | 'templates' | 'obj
 
 /** Lives only while the page is open. */
 type Session = {
-  status: 'loading' | 'ready' | 'error'; error: string; live: boolean; notice: string;
+  status: 'loading' | 'ready' | 'error'; error: string; live: boolean; notice: string; /** Where the open chart's prices come from. */ source: Source;
   tool: ToolId | null; /** Smart money marking being placed, by id. */ preset: string | null; pointer: Pointer; selected: string[]; canPaste: boolean;
   /** Open right-click menu. `at` is set when it was opened on empty chart. */
   menu: { x: number; y: number; at?: { x: number; y: number }; price?: number | null } | null;
@@ -67,7 +69,7 @@ type Session = {
   toast: (title: string, body: string) => void;
 };
 export const useSession = create<Session>()((set) => ({
-  status: 'loading', error: '', live: false, notice: '', tool: null, preset: null, pointer: 'cross', selected: [], canPaste: false, menu: null, typing: false,
+  status: 'loading', error: '', live: false, notice: '', source: 'binance', tool: null, preset: null, pointer: 'cross', selected: [], canPaste: false, menu: null, typing: false,
   replay: 'off', playing: false, speed: 4, cutoff: 0, atEnd: false,
   paper: freshPaper(), panel: null, dialog: null, toasts: [],
   tab: 'chart', focus: false, multi: false, step: { n: 0, aimed: false }, editing: { symbol: '' },

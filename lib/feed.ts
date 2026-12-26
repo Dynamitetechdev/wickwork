@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from 'react';
-import { SYMBOLS, getSymbol } from './symbols';
+import { SYMBOLS, everySeconds, getSymbol, type Source } from './symbols';
 import type { Bar, Timeframe } from './types';
 
-export type Quote = { last: number; prev: number; dir: -1 | 0 | 1; at: number };
+export type Quote = { last: number; prev: number; dir: -1 | 0 | 1; at: number; source: Source };
 
 const WS = 'wss://data-stream.binance.vision/stream?streams=';
 const quotes = new Map<string, Quote>();
 const listeners = new Map<string, Set<() => void>>();
-const anyTick = new Set<(id: string, price: number) => void>();
+const anyTick = new Set<(id: string, price: number, source: Source) => void>();
 
 /** Websocket that reconnects with backoff. Returns a stop function. */
 function stream(streams: string[], onData: (d: any) => void, onState?: (up: boolean) => void) {
@@ -27,35 +27,37 @@ function stream(streams: string[], onData: (d: any) => void, onState?: (up: bool
   return () => { stopped = true; clearTimeout(timer); ws?.close(); };
 }
 
-export function setQuote(id: string, last: number, prev: number) {
+export function setQuote(id: string, last: number, prev: number, source: Source) {
   const old = quotes.get(id);
-  if (!old || old.last !== last || old.prev !== prev) {
-    quotes.set(id, { last, prev, dir: old ? (Math.sign(last - old.last) as Quote['dir']) || old.dir : 0, at: Date.now() });
+  if (!old || old.last !== last || old.prev !== prev || old.source !== source) {
+    quotes.set(id, { last, prev, source, dir: old ? (Math.sign(last - old.last) as Quote['dir']) || old.dir : 0, at: Date.now() });
     listeners.get(id)?.forEach((f) => f());
   }
-  anyTick.forEach((f) => f(id, last));
+  anyTick.forEach((f) => f(id, last, source));
 }
 
 let stopQuotes: (() => void) | null = null;
 export function startQuotes() {
   if (stopQuotes) return;
   const crypto = SYMBOLS.filter((s) => s.source === 'binance');
-  const others = SYMBOLS.filter((s) => s.source === 'yahoo').map((s) => s.id).join(',');
-  const stop = stream(crypto.map((s) => `${s.ticker.toLowerCase()}@miniTicker`), (d) => setQuote(d.s, +d.c, +d.o));
+  const others = SYMBOLS.filter((s) => s.source === 'market').map((s) => s.id).join(',');
+  const stop = stream(crypto.map((s) => `${s.ticker.toLowerCase()}@miniTicker`), (d) => setQuote(d.s, +d.c, +d.o, 'binance'));
+  let timer: ReturnType<typeof setTimeout>, stopped = false;
   const poll = async () => {
+    let wait = 15;
     try {
       const r = await fetch(`/api/quotes?symbols=${others}`);
-      if (r.ok) for (const q of (await r.json()).quotes) setQuote(q.id, q.last, q.prev);
+      if (r.ok) for (const q of (await r.json()).quotes) { setQuote(q.id, q.last, q.prev, q.source); wait = Math.min(wait, everySeconds(q.source)); }
     } catch { /* the next poll retries */ }
+    if (!stopped) timer = setTimeout(poll, wait * 1000);
   };
   poll();
-  const timer = setInterval(poll, 15000);
-  stopQuotes = () => { stop(); clearInterval(timer); stopQuotes = null; };
+  stopQuotes = () => { stopped = true; stop(); clearTimeout(timer); stopQuotes = null; };
 }
 
 export const quoteOf = (id: string) => quotes.get(id);
 export const lastPrice = (id: string) => quotes.get(id)?.last ?? null;
-export function onAnyTick(f: (id: string, price: number) => void) { anyTick.add(f); return () => { anyTick.delete(f); }; }
+export function onAnyTick(f: (id: string, price: number, source: Source) => void) { anyTick.add(f); return () => { anyTick.delete(f); }; }
 
 export function useQuote(id: string): Quote | undefined {
   return useSyncExternalStore(
@@ -68,25 +70,27 @@ export function useQuote(id: string): Quote | undefined {
   );
 }
 
-export async function fetchBars(symbol: string, tf: Timeframe, opt: { before?: number; tail?: boolean; signal?: AbortSignal } = {}): Promise<Bar[]> {
+export type Page = { bars: Bar[]; source: Source; more: boolean };
+export async function fetchBars(symbol: string, tf: Timeframe, opt: { before?: number; tail?: boolean; source?: Source } = {}): Promise<Page> {
   const q = new URLSearchParams({ symbol, tf });
   if (opt.before) q.set('before', String(opt.before));
   if (opt.tail) q.set('tail', '1');
-  const res = await fetch(`/api/history?${q}`, { signal: opt.signal });
+  if (opt.source) q.set('source', opt.source);
+  const res = await fetch(`/api/history?${q}`);
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error ?? 'Could not load prices');
-  return body.bars;
+  return body;
 }
 
 /** Live updates for the open chart: `onBars` gets the newest bars, `onPrice` every trade in between. */
-export function followBars(symbol: string, tf: Timeframe, onBars: (b: Bar[]) => void, onPrice: (p: number) => void, onState: (up: boolean) => void) {
+export function followBars(symbol: string, tf: Timeframe, source: Source, onBars: (b: Bar[]) => void, onPrice: (p: number) => void, onState: (up: boolean) => void) {
   const s = getSymbol(symbol);
   let alive = true;
-  const tail = () => fetchBars(symbol, tf, { tail: true }).then((b) => { if (alive) { onBars(b); if (s.source === 'yahoo') onState(true); } })
-    .catch(() => { if (alive && s.source === 'yahoo') onState(false); });
-  if (s.source === 'yahoo') {
+  const tail = () => fetchBars(symbol, tf, { tail: true, source }).then((p) => { if (alive) { onBars(p.bars); if (source !== 'binance') onState(true); } })
+    .catch(() => { if (alive && source !== 'binance') onState(false); });
+  if (source !== 'binance') {
     tail();
-    const t = setInterval(tail, 15000);
+    const t = setInterval(tail, everySeconds(source) * 1000);
     return () => { alive = false; clearInterval(t); };
   }
   const k = s.ticker.toLowerCase();
