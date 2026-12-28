@@ -17,7 +17,7 @@ const open = (dialog: ReturnType<typeof useSession.getState>['dialog']) => useSe
 
 const TABS: [Tab, string, string][] = [['watch', 'Watchlist', 'list'], ['chart', 'Chart', 'chart'], ['explore', 'Explore', 'compass'], ['alerts', 'Alerts', 'bell'], ['menu', 'Menu', 'menu']];
 export function Nav() {
-  const tab = useSession((s) => s.tab), set = useSession((s) => s.set), fired = useSettings((s) => s.alerts.filter((a) => a.firedAt).length);
+  const tab = useSession((s) => s.tab), set = useSession((s) => s.set), fired = useSettings((s) => s.alerts.filter((a) => a.firedAt || a.ringing).length);
   return <nav className="nav" aria-label="Main">{TABS.map(([id, name, icon]) => <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => set({ tab: id, menu: null })}>
     <Icon name={icon} size={21} /><span>{name}</span>{id === 'alerts' && fired > 0 && <em aria-label={`${fired} fired`}>{fired}</em>}</button>)}</nav>;
 }

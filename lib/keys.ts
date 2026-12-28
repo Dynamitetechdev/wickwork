@@ -22,7 +22,7 @@ export const show = (c: string, mac = MAC) => c.split('+').map((k) => (mac ? SIG
 
 export type CommandId =
   | 'quick' | 'indicators' | 'layouts' | 'save' | 'undo' | 'redo' | 'left' | 'right' | 'farLeft' | 'farRight' | 'zoomIn' | 'zoomOut'
-  | 'date' | 'snapshot' | 'reset' | 'invert' | 'log' | 'percent' | 'maximise' | 'smc' | 'settings' | 'shortcuts'
+  | 'countdown' | 'date' | 'snapshot' | 'reset' | 'invert' | 'log' | 'percent' | 'maximise' | 'smc' | 'settings' | 'shortcuts'
   | 'hideAll' | 'lockAll' | 'magnet' | 'stay' | 'eraser' | 'clear'
   | 'replay' | 'play' | 'forward' | 'back' | 'add' | 'next' | 'prev' | 'panel';
 type Command = { id: CommandId; name: string; section: string; keys: string[]; /** Keeps going while the key is held. */ hold?: boolean; /** Not worth finding by name. */ quiet?: boolean };
@@ -36,7 +36,7 @@ export const COMMANDS: Command[] = [
   c('Chart', 'farLeft', 'Move further left', ['Mod+Left'], { hold: true, quiet: true }), c('Chart', 'farRight', 'Move further right', ['Mod+Right'], { hold: true, quiet: true }),
   c('Chart', 'zoomIn', 'Zoom in', ['Mod+Up'], { hold: true }), c('Chart', 'zoomOut', 'Zoom out', ['Mod+Down'], { hold: true }),
   c('Chart', 'date', 'Go to date', ['Alt+G']), c('Chart', 'snapshot', 'Take chart snapshot', ['Alt+S']), c('Chart', 'reset', 'Reset chart', ['Alt+R']),
-  c('Chart', 'invert', 'Invert price scale', ['Alt+I']), c('Chart', 'log', 'Logarithmic scale', ['Alt+L']), c('Chart', 'percent', 'Percentage scale', ['Alt+P']),
+  c('Chart', 'invert', 'Invert price scale', ['Alt+I']), c('Chart', 'log', 'Logarithmic scale', ['Alt+L']), c('Chart', 'percent', 'Percentage scale', ['Alt+P']), c('Chart', 'countdown', 'Countdown to candle close'),
   c('Chart', 'maximise', 'Maximise chart', ['Alt+Enter']), c('Chart', 'smc', 'Smart money settings'), c('Chart', 'settings', 'Chart settings'), c('Chart', 'shortcuts', 'Keyboard shortcuts', ['?']),
   c('Drawings', 'hideAll', 'Hide all drawings', ['Mod+Alt+H']), c('Drawings', 'lockAll', 'Lock all drawings'), c('Drawings', 'magnet', 'Magnet'),
   c('Drawings', 'stay', 'Stay in drawing mode'), c('Drawings', 'eraser', 'Eraser', ['E']), c('Drawings', 'clear', 'Remove all drawings'),

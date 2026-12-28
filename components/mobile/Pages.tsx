@@ -4,6 +4,8 @@ import type { ChartEngine } from '@/lib/engine';
 import { onAnyTick, quoteOf, useQuote } from '@/lib/feed';
 import { useSession, useSettings } from '@/lib/store';
 import { GROUPS, SYMBOLS, fmt, getSymbol } from '@/lib/symbols';
+import { stopRinging } from '@/lib/alarm';
+import { attached, describe } from '@/lib/alerts';
 import type { Alert } from '@/lib/types';
 import Icon from '../Icon';
 import { Seg } from '../bits';
@@ -89,15 +91,16 @@ function Explore() {
 const at = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 function Alerts({ engine }: Props) {
   const saved = useSettings((s) => s.alerts), drawings = useSettings((s) => s.drawings), symbol = useSettings((s) => s.symbol), set = useSettings((s) => s.set);
-  const all = saved.filter((a) => !a.drawing || drawings[a.symbol]?.some((d) => d.id === a.drawing)), patch = (id: string, p: Partial<Alert>) => set({ alerts: saved.map((a) => (a.id === id ? { ...a, side: null, ...p } : a)) });
+  const all = saved.filter((a) => attached(a, drawings)), patch = (id: string, p: Partial<Alert>) => set({ alerts: saved.map((a) => (a.id === id ? { ...a, side: null, seen: undefined, ringing: undefined, ...p } : a)) });
   const open = (a: Alert) => {
     if (!a.drawing) return ses().set({ dialog: 'alert', editing: { symbol: a.symbol, id: a.id } });
     const d = drawings[a.symbol]?.find((x) => x.id === a.drawing), here = a.symbol === symbol;
     openChart(a.symbol);
     if (d && here) engine.draw.locate(d);
   };
-  const row = (a: Alert) => <li key={a.id} className="alert-row"><button className="quote" onClick={() => open(a)}><span><b>{a.symbol}</b><small>{a.drawing ? `Touches ${a.note}` : <>{{ cross: 'Crosses', above: 'Goes above', below: 'Goes below' }[a.when]} <span className="num">{fmt(a.price, getSymbol(a.symbol).digits)}</span>{a.note && `, ${a.note}`}</>}</small>{a.firedAt && <small>Fired {at(a.firedAt)}</small>}</span></button>
-    {a.firedAt ? <button className="btn" onClick={() => patch(a.id, { firedAt: null, paused: undefined })}>Re-arm</button> : <button className="icon" aria-label={a.paused ? 'Resume alert' : 'Pause alert'} onClick={() => patch(a.id, { paused: !a.paused || undefined })}><Icon name={a.paused ? 'play' : 'pause'} /></button>}
+  const row = (a: Alert) => <li key={a.id} className="alert-row"><button className="quote" onClick={() => open(a)}><span><b>{a.symbol}</b><small>{a.drawing ? `Touches ${a.note}` : <>{{ cross: 'Crosses', above: 'Goes above', below: 'Goes below' }[a.when]} <span className="num">{fmt(a.price, getSymbol(a.symbol).digits)}</span>{a.note && `, ${a.note}`}</>}</small><small>{describe(a)}</small>{(a.firedAt || a.lastAt) && <small>Fired {a.count && a.count > 1 ? `${a.count} times, last ` : ''}{at(a.firedAt ?? a.lastAt!)}</small>}</span></button>
+    {a.drawing && <button className="icon" aria-label="Edit alert" onClick={() => ses().set({ dialog: 'alert', editing: { symbol: a.symbol, id: a.id } })}><Icon name="gear" /></button>}
+    {a.ringing ? <button className="btn primary" onClick={() => stopRinging(a.id)}>Stop</button> : a.firedAt ? <button className="btn" onClick={() => patch(a.id, { firedAt: null, paused: undefined })}>Re-arm</button> : <button className="icon" aria-label={a.paused ? 'Resume alert' : 'Pause alert'} onClick={() => patch(a.id, { paused: !a.paused || undefined })}><Icon name={a.paused ? 'play' : 'pause'} /></button>}
     <button className="icon" aria-label="Delete alert" onClick={() => set({ alerts: saved.filter((x) => x.id !== a.id) })}><Icon name="trash" /></button></li>;
   const part = (name: string, list: Alert[]) => list.length > 0 && <section><h2>{name} ({list.length})</h2><ul>{list.map(row)}</ul></section>;
   return <><Head title="Alerts"><button className="icon" aria-label="New alert" onClick={() => newAlert(symbol)}><Icon name="plus" size={22} /></button></Head><div className="page-body">

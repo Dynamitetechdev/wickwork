@@ -1,16 +1,16 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { checkAlert, checkDrawing } from '@/lib/alerts';
+import { prepareAudio, ringTitle, startAlarms, stopRinging } from '@/lib/alarm';
+import { attached } from '@/lib/alerts';
 import { ChartEngine, type Legend } from '@/lib/engine';
-import { onAnyTick, startQuotes } from '@/lib/feed';
+import { startQuotes } from '@/lib/feed';
 import { useMobile } from '@/lib/mobile';
-import { notify, prepareNotices } from '@/lib/notify';
+import { prepareNotices } from '@/lib/notify';
 import { INDICATORS } from '@/lib/indicators';
 import { combo, commandFor, show, toolFor } from '@/lib/keys';
 import { useSession, useSettings } from '@/lib/store';
-import { everySeconds, fmt, getSymbol, sourceName, type Source } from '@/lib/symbols';
+import { everySeconds, fmt, getSymbol, sourceName } from '@/lib/symbols';
 import { C, applyTheme, ink } from '@/lib/theme';
-import { nameOf } from '@/lib/tools';
 import { TIMEFRAMES, type ChartStyle, type Timeframe } from '@/lib/types';
 import Dialogs, { NumberField } from './Dialogs';
 import DrawingBar from './DrawingBar';
@@ -28,42 +28,6 @@ import Sheets from './mobile/Sheets';
 
 const compactFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
 const compact = (v: number) => compactFormat.format(v);
-
-let audio: AudioContext | null = null;
-/** Creating an AudioContext blocks the page for ~100 ms, so it happens when an alert is set, never on a chart click. */
-const prepareAudio = () => { audio ??= new AudioContext(); };
-const unlockAudio = () => { if (audio?.state === 'suspended') void audio.resume(); };
-function chime() {
-  if (!audio) return;
-  [660, 880].forEach((f, i) => {
-    const o = audio!.createOscillator(), g = audio!.createGain(), t = audio!.currentTime + i * 0.16;
-    o.frequency.value = f; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
-    o.connect(g).connect(audio!.destination); o.start(t); o.stop(t + 0.4);
-  });
-}
-
-function watchAlerts(id: string, price: number, source: Source) {
-  const before = useSettings.getState();
-  // Two sources never quite agree. Changing from one to the other must not look like price crossing a line.
-  if (before.sources[id] !== source) before.set({ sources: { ...before.sources, [id]: source }, alerts: before.alerts.map((a) => (a.symbol === id && !a.firedAt ? { ...a, side: null } : a)) });
-  const { alerts, drawings, set } = useSettings.getState();
-  let changed = false;
-  const next = alerts.map((a) => {
-    if (a.symbol !== id || a.firedAt || a.paused) return a;
-    const d = a.drawing ? drawings[id]?.find((x) => x.id === a.drawing) : null;
-    if (a.drawing && !d) return a;
-    const { side, fired } = d ? checkDrawing(a, d, price, Date.now() / 1000) : checkAlert(a, price);
-    if (!fired && side === a.side) return a;
-    changed = true;
-    if (fired) {
-      const title = d ? `${a.symbol} touched ${nameOf(d)}` : `${a.symbol} crossed ${fmt(a.price, getSymbol(id).digits)}`, body = (!d && a.note) || `Now ${fmt(price, getSymbol(id).digits)}`;
-      useSession.getState().toast(title, body); chime();
-      void notify(title, body, a.id);
-    }
-    return { ...a, side, firedAt: fired ? Date.now() : null };
-  });
-  if (changed) set({ alerts: next });
-}
 
 function TopBar({ engine }: { engine: ChartEngine }) {
   const { symbol, tf, style, log, percent, watchOpen, set } = useSettings(), replay = useSession((s) => s.replay), smc = useSettings((s) => s.smc.on), ses = useSession((s) => s.set);
@@ -171,7 +135,7 @@ function Replay({ engine }: { engine: ChartEngine }) {
 export default function Workspace() {
   const host = useRef<HTMLDivElement>(null), legend = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<ChartEngine | null>(null), mobile = useMobile();
-  const { symbol, tf, style, log, percent, invert, indicators, alerts, theme, up, down, grid, watchWidth, watchOpen, smc, hideAll, lockAll, account, risk } = useSettings();
+  const { symbol, tf, style, log, percent, invert, countdown, indicators, alerts, drawings, theme, up, down, grid, watchWidth, watchOpen, smc, hideAll, lockAll, account, risk } = useSettings();
   // Set before children paint, so canvas and CSS always agree.
   useMemo(() => applyTheme(theme, up, down), [theme, up, down]);
   const { status, error, live, notice, tool, selected, replay, toasts, pointer, tab, focus, panel, source } = useSession();
@@ -196,9 +160,8 @@ export default function Workspace() {
     };
     const e = new ChartEngine(host.current!, write);
     setEngine(e); startQuotes(); prepareNotices();
-    const off = onAnyTick(watchAlerts);
-    window.addEventListener('pointerdown', unlockAudio);
-    return () => { off(); window.removeEventListener('pointerdown', unlockAudio); e.destroy(); setEngine(null); };
+    const off = startAlarms();
+    return () => { off(); e.destroy(); setEngine(null); };
   }, []);
 
   useEffect(() => { engine?.retheme(grid); }, [engine, theme, up, down, grid]);
@@ -207,9 +170,10 @@ export default function Workspace() {
   useEffect(() => { engine?.setIndicators(indicators); }, [engine, indicators]);
   useEffect(() => { void engine?.load(symbol, tf); }, [engine, symbol, tf]);
   useEffect(() => { engine?.syncLevels(); }, [engine, alerts]);
-  const waiting = alerts.some((a) => !a.firedAt);
+  const waiting = alerts.some((a) => !a.firedAt || a.ringing), ringing = alerts.filter((a) => a.ringing && attached(a, drawings));
   useEffect(() => { if (waiting) prepareAudio(); }, [waiting]);
   useEffect(() => { engine?.repaint(); }, [engine, selected, tool, replay, smc, hideAll, lockAll, account, risk]);
+  useEffect(() => { engine?.setCountdown(countdown); }, [engine, countdown]);
   useEffect(() => { engine?.setPointer(pointer); }, [engine, pointer]);
   useEffect(() => { document.title = `${symbol} ${tf} · Wickwork`; }, [symbol, tf]);
 
@@ -285,6 +249,6 @@ export default function Workspace() {
     {engine && <QuickDialogs engine={engine} />}
     {engine && <DrawingSettings engine={engine} />}
     {engine && <DrawingMenu engine={engine} />}
-    <div className="toasts" aria-live="assertive">{toasts.map((t) => <div key={t.id} className="toast" onClick={() => useSession.getState().set({ toasts: useSession.getState().toasts.filter((x) => x !== t) })}><Icon name="bell" /><div><b>{t.title}</b><span>{t.body}</span></div></div>)}</div>
+    <div className="toasts" aria-live="assertive">{ringing.map((a) => <div key={a.id} className="toast ringing"><Icon name="bell" /><div><b>{ringTitle(a)}</b><span>{a.note && !a.drawing ? `${a.note}. ` : ''}Rings every {a.remind === 1 ? 'minute' : `${a.remind} minutes`} until you stop it</span></div><button className="btn" onClick={() => stopRinging(a.id)}>Stop</button></div>)}{toasts.map((t) => <div key={t.id} className="toast" onClick={() => useSession.getState().set({ toasts: useSession.getState().toasts.filter((x) => x !== t) })}><Icon name="bell" /><div><b>{t.title}</b><span>{t.body}</span></div></div>)}</div>
   </div>;
 }

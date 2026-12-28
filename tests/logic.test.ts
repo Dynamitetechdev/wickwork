@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Bar, Alert, Drawing } from '../lib/types.ts';
-import { aggregate, closedCount, foldPartial } from '../lib/bars.ts';
+import { clock, aggregate, closedCount, foldPartial } from '../lib/bars.ts';
 import { compute, ema, rsi, sma, type IndicatorType, INDICATORS } from '../lib/indicators.ts';
 import { barExit, closePosition, openPosition, runBacktest, signals, STRATEGIES, type StrategyId } from '../lib/backtest.ts';
-import { bandAt, canAlert, checkAlert, checkDrawing } from '../lib/alerts.ts';
+import { bandAt, canAlert, candleStart, checkAlert, checkDrawing, describe, judge, judgeCloses } from '../lib/alerts.ts';
 import { dragHandle, handles, hitBody, labelAt, regress, reverse, shapesOf, tidy, touches, type Env } from '../lib/drawings.ts';
 import { detect, zoneStatus } from '../lib/smc.ts';
 import { PRESETS, TOOLS, TOOL_IDS } from '../lib/tools.ts';
@@ -204,4 +204,38 @@ test('drawing alerts follow the line, and zones fire on entry only', () => {
   assert.deepEqual(checkDrawing(a, line, 130, 200), { side: 'above', fired: false }); assert.ok(checkDrawing({ ...a, side: 'above' }, line, 119, 200).fired); assert.ok(!checkDrawing({ ...a, side: 'above' }, line, 119, 100).fired);
   assert.ok(checkDrawing({ ...a, side: 'above' }, zone, 105, 0).fired); assert.ok(checkDrawing({ ...a, side: 'above' }, zone, 90, 0).fired); assert.ok(!checkDrawing({ ...a, side: 'in' }, zone, 120, 0).fired);
   assert.ok(canAlert(line, true) && !canAlert(line, false) && canAlert(zone, false) && !canAlert({ ...line, tool: 'text' }, true));
+});
+
+const T0 = Date.UTC(2026, 11, 28, 12) / 1000, repeating = (p: Partial<Alert>): Alert => ({ id: 'x', symbol: 'Y', price: 100, when: 'cross', note: '', side: 'below', firedAt: null, ...p });
+/** Feeds prices, one per given second, and lists the seconds that fired. */
+const run = (a: Alert, ticks: [at: number, price: number][]) => ticks.filter(([at, price]) => { const r = judge(a, checkAlert(a, price), (T0 + at) * 1000); a = r.next; return r.fired; }).map(([at]) => at);
+
+test('an alert set to fire once stops, and a repeating one rests a minute between firings', () => {
+  const ticks: [number, number][] = [[1, 101], [2, 99], [3, 101], [70, 102], [80, 99], [90, 101], [150, 99]];
+  const once = judge(repeating({}), checkAlert(repeating({}), 101), T0 * 1000).next;
+  assert.equal(once.firedAt, T0 * 1000);
+  assert.deepEqual(run(repeating({ repeat: 'always' }), ticks), [1, 80, 150]);
+  assert.deepEqual(run(repeating({ repeat: 'always' }), [[1, 101], [100, 102], [200, 103]]), [1], 'staying past the level is not a new crossing');
+  assert.deepEqual(run(repeating({ repeat: 'always', when: 'above' }), [[1, 101], [100, 99], [200, 101]]), [1, 200]);
+});
+test('once per candle fires at most once in each', () => {
+  assert.deepEqual(run(repeating({ repeat: 'bar', tf: '5m' }), [[1, 101], [100, 99], [299, 101], [301, 99], [500, 101], [600, 99]]), [1, 301, 600]);
+  assert.equal(new Date(candleStart(T0 + 3 * 86400, '1W') * 1000).toISOString(), '2026-12-28T00:00:00.000Z');
+});
+test('a close alert ignores wicks and candles from before it was set', () => {
+  const bar = (i: number, close: number): Bar => ({ time: T0 + i * 3600, open: 99, high: 120, low: 80, close, volume: 0 }), at = (h: number) => (T0 + h * 3600 + 5) * 1000;
+  let a = repeating({ repeat: 'close', tf: '1h', remind: 5 });
+  assert.equal(judge(a, checkAlert(a, 150), at(0)).fired, false);
+  let r = judgeCloses(a, [bar(-1, 130), bar(0, 105)], at(0)); a = r.next;
+  assert.ok(!r.fired && a.seen === T0);
+  r = judgeCloses(a, [bar(-1, 130), bar(0, 99)], at(1)); a = r.next;
+  assert.ok(!r.fired, 'closed back below');
+  assert.equal(judgeCloses(a, [bar(0, 99), bar(1, 110)], at(1.5)).fired, false, 'still forming');
+  r = judgeCloses(a, [bar(0, 99), bar(1, 110)], at(2)); a = r.next;
+  assert.ok(r.fired && r.close === 110 && a.count === 1 && a.ringing === at(2) && a.firedAt === null);
+  assert.equal(judgeCloses(a, [bar(1, 110)], at(2.1)).fired, false, 'judged once');
+  assert.equal(describe(a), 'When a 1h candle closes, rings every 5 minutes');
+});
+test('the countdown reads as time left', () => {
+  assert.deepEqual([222, 48 * 60 + 22, 10102, 3600, 0, -4, 3 * 86400 + 4 * 3600].map(clock), ['03:42', '48:22', '02:48:22', '01:00:00', '00:00', '00:00', '3d 04h']);
 });

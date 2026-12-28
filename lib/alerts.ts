@@ -1,4 +1,4 @@
-import type { Alert, Drawing } from './types.ts';
+import { TF_SECONDS, type Alert, type Bar, type Drawing, type Timeframe } from './types.ts';
 
 type Verdict = { side: Alert['side']; fired: boolean };
 
@@ -26,3 +26,46 @@ export function checkDrawing(a: Alert, d: Drawing, price: number, t: number): Ve
   const [lo, hi] = bandAt(d, t), side = price > hi ? 'above' : price < lo ? 'below' : 'in';
   return { side, fired: a.side !== null && a.side !== side && a.side !== 'in' };
 }
+
+/** Start of the candle that covers `t`, in seconds. Weeks start on Monday, and 1970 began on a Thursday. */
+export function candleStart(t: number, tf: Timeframe) {
+  const step = TF_SECONDS[tf], from = tf === '1W' ? 4 * 86400 : 0;
+  return Math.floor((t - from) / step) * step + from;
+}
+/** Price can wobble over a level many times a second, so a repeating alert rests this long between firings. */
+export const REST = 60000;
+const fire = (a: Alert, now: number): Alert => ({ ...a, ...(a.repeat ? { lastAt: now, count: (a.count ?? 0) + 1 } : { firedAt: now }), ...(a.remind && { ringing: now }) });
+type Outcome = { next: Alert; fired: boolean };
+
+/** Applies a live price's verdict. `now` is in milliseconds. */
+export function judge(a: Alert, v: Verdict, now: number): Outcome {
+  // Only closed candles move these on, apart from finding out which side price starts on.
+  if (a.repeat === 'close') return { next: a.side === null && v.side !== null ? { ...a, side: v.side } : a, fired: false };
+  const rested = !a.lastAt || (a.repeat === 'bar' ? candleStart(a.lastAt / 1000, a.tf ?? '1h') !== candleStart(now / 1000, a.tf ?? '1h') : now - a.lastAt >= REST);
+  if (v.fired && rested) return { next: { ...fire(a, now), side: v.side }, fired: true };
+  return { next: v.side === a.side ? a : { ...a, side: v.side }, fired: false };
+}
+
+/** Goes through candles that have closed since the last look. The first look only notes where it is, so nothing from before the alert was set can fire it. */
+export function judgeCloses(a: Alert, bars: Bar[], now: number, d?: Drawing | null): Outcome & { close: number } {
+  const step = TF_SECONDS[a.tf ?? '1h'], done = bars.filter((b) => b.time + step <= now / 1000), last = done.at(-1);
+  if (!last) return { next: a, fired: false, close: 0 };
+  if (a.seen === undefined) return { next: { ...a, seen: last.time + step }, fired: false, close: 0 };
+  let next = a, fired = false, close = 0;
+  for (const b of done) {
+    const end = b.time + step;
+    if (end <= next.seen!) continue;
+    const v = d ? checkDrawing(next, d, b.close, end) : checkAlert(next, b.close);
+    next = { ...next, side: v.side, seen: end };
+    if (v.fired) { fired = true; close = b.close; }
+  }
+  return { next: fired ? fire(next, now) : next, fired, close };
+}
+
+/** How often it goes off, in words. */
+export function describe(a: Alert) {
+  const how = a.repeat === 'always' ? 'Every time' : a.repeat === 'bar' ? `Once per ${a.tf} candle` : a.repeat === 'close' ? `When a ${a.tf} candle closes` : 'Once';
+  return a.remind ? `${how}, rings every ${a.remind === 1 ? 'minute' : `${a.remind} minutes`}` : how;
+}
+/** Alerts on a deleted drawing stay saved in case the deletion is undone. */
+export const attached = (a: Alert, drawings: Record<string, Drawing[]>) => !a.drawing || !!drawings[a.symbol]?.some((d) => d.id === a.drawing);

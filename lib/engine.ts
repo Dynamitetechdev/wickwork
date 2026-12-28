@@ -3,7 +3,7 @@ import {
   TrackingModeExitMode, createChart, createSeriesMarkers, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi,
   type ISeriesPrimitive, type SeriesMarker, type SeriesType, type Time, type UTCTimestamp,
 } from 'lightweight-charts';
-import { closedCount, lowerBound } from './bars.ts';
+import { clock, closedCount, lowerBound } from './bars.ts';
 import { barExit, closePosition, openPosition } from './backtest.ts';
 import type { Env, XY } from './drawings.ts';
 import { fetchBars, followBars } from './feed.ts';
@@ -26,6 +26,8 @@ const MAX_BARS = 20000;
 const SMC_BARS = 3000;
 const ses = useSession, cfg = useSettings;
 const ts = (t: number) => t as UTCTimestamp;
+/** Whether black text reads better than white on this colour. */
+const light = (hex: string) => { const n = parseInt(hex.slice(1, 7), 16); return 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255) > 160; };
 
 export class ChartEngine {
   private chart: IChartApi;
@@ -65,6 +67,9 @@ export class ChartEngine {
   private testTrades: Trade[] = [];
   private paperLog: { t: number; paper: Paper }[] = [];
   private off: (() => void)[] = [];
+  private countdown = false;
+  private clockText = '';
+  private clockTimer: ReturnType<typeof setTimeout> | undefined;
   /** Bar under the crosshair. New prices leave the legend alone while it is set. */
   private inspected: number | null = null;
   /** Told where the crosshair is, or null when it goes away. */
@@ -109,7 +114,7 @@ export class ChartEngine {
   destroy() {
     this.token++;
     this.stopFeed?.(); this.off.forEach((f) => f());
-    clearInterval(this.playTimer); clearTimeout(this.plotTimer); clearTimeout(this.themeTimer); cancelAnimationFrame(this.frame); this.cancelStaged();
+    clearInterval(this.playTimer); clearTimeout(this.plotTimer); clearTimeout(this.themeTimer); clearTimeout(this.clockTimer); cancelAnimationFrame(this.frame); this.cancelStaged();
     this.chart.remove();
   }
 
@@ -291,8 +296,14 @@ export class ChartEngine {
     const self = this;
     const renderer = { draw: (target: any) => target.useMediaCoordinateSpace((s: any) => self.paintOverlay(s.context, s.mediaSize.width, s.mediaSize.height)) };
     const views = [{ zOrder: () => 'top' as const, renderer: () => renderer }];
+    const labels = [{
+      visible: () => !!self.clockText && self.shown > 0, text: () => self.clockText,
+      // Just under the price. The library nudges it along if another label is there.
+      coordinate: () => (self.shown ? (self.main.priceToCoordinate(self.lastClose()) as number | null) ?? -100 : -100) + 18,
+      backColor: () => C.muted, textColor: () => (light(C.muted) ? '#000000' : '#FFFFFF'),
+    }];
     const primitive: ISeriesPrimitive<Time> = {
-      attached: (p) => { self.requestPaint = p.requestUpdate; }, detached: () => {}, paneViews: () => views,
+      attached: (p) => { self.requestPaint = p.requestUpdate; }, detached: () => {}, paneViews: () => views, priceAxisViews: () => labels,
     };
     this.main.attachPrimitive(primitive);
   }
@@ -307,6 +318,17 @@ export class ChartEngine {
     if (this.symbol) this.formatPrices();
     this.main.setData(this.all.slice(0, this.shown).map((b) => this.point(b)));
     this.syncLevels(); this.syncMarkers();
+  }
+
+  /** Counts down to the close of the newest candle, beside its price. */
+  setCountdown(on: boolean) { this.countdown = on; this.runClock(); }
+  private runClock() {
+    clearTimeout(this.clockTimer);
+    const last = this.all[this.all.length - 1], left = last ? last.time + TF_SECONDS[this.tf] - Date.now() / 1000 : -99;
+    // The next candle can take a few seconds to arrive. After that the market is closed and there is nothing to count.
+    const text = this.countdown && ses.getState().replay === 'off' && left > -30 ? clock(Math.ceil(left)) : '';
+    if (text !== this.clockText) { this.clockText = text; this.requestPaint(); }
+    if (this.countdown) this.clockTimer = setTimeout(() => this.runClock(), 1000 - (Date.now() % 1000) + 5);
   }
 
   setScale(log: boolean, percent: boolean, invert: boolean) {
@@ -424,7 +446,7 @@ export class ChartEngine {
   private renderAll() {
     this.cancelStaged();
     this.main.setData(this.all.slice(0, this.shown).map((b) => this.point(b)));
-    this.renderPlots(); this.syncLevels(); this.syncMarkers(); this.emitLegend(null); this.requestPaint();
+    this.renderPlots(); this.syncLevels(); this.syncMarkers(); this.emitLegend(null); this.requestPaint(); this.runClock();
   }
 
   /** Show the last `seconds` of history on a timeframe that suits it. Infinity shows everything. */
@@ -494,7 +516,7 @@ export class ChartEngine {
     const { alerts } = cfg.getState(), { paper, replay } = ses.getState();
     const next: Level[] = alerts.filter((a) => a.symbol === this.symbol && !a.firedAt && !a.drawing && !a.paused).map((a) => ({
       id: a.id, price: a.price, color: C.accent, title: a.note || 'Alert',
-      onMove: (price) => cfg.getState().set({ alerts: cfg.getState().alerts.map((x) => (x.id === a.id ? { ...x, price, side: null } : x)) }),
+      onMove: (price) => cfg.getState().set({ alerts: cfg.getState().alerts.map((x) => (x.id === a.id ? { ...x, price, side: null, ringing: undefined } : x)) }),
     }));
     const pos = replay === 'on' ? paper.position : null;
     if (pos) {
@@ -757,6 +779,8 @@ export class ChartEngine {
     const r = this.el.getBoundingClientRect(), p = { x: e.clientX - r.left, y: e.clientY - r.top }, { w, h } = this.size();
     return p.x >= 0 && p.y >= 0 && p.x < w && p.y < h ? p : null;
   }
+  /** Whether the pointer is over the price scale beside the candles. */
+  onScale(e: MouseEvent) { const r = this.el.getBoundingClientRect(), { w, h } = this.size(), y = e.clientY - r.top; return e.clientX - r.left >= w && y >= 0 && y < h; }
   levelAt(p: XY) { return this.levels.find((l) => l.onMove && Math.abs((this.main.priceToCoordinate(l.price) as number) - p.y) < (this.draw.touch ? 12 : 5)); }
   previewLevel(id: string, price: number) { this.lines.get(id)?.applyOptions({ price }); }
   dropLevel(id: string, price: number) { this.levels.find((l) => l.id === id)?.onMove?.(price); }

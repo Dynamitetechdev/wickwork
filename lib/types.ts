@@ -47,6 +47,11 @@ export type Alert = {
   drawing?: string;
   /** Kept but not watched. */
   paused?: boolean;
+  /** Missing means it fires once and stops. `bar` is once per candle, `close` waits for a candle to close past the level. */
+  repeat?: 'always' | 'bar' | 'close'; /** Candle size for `bar` and `close`. */ tf?: Timeframe;
+  /** Minutes between rings until someone stops it. */ remind?: number; /** When it last rang, while it is still ringing. */ ringing?: number;
+  /** For alerts that repeat: when it last fired, and how often. */ lastAt?: number; count?: number;
+  /** Candles that ended by this time have been checked. */ seen?: number;
 };
 
 export type Side = 'long' | 'short';

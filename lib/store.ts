@@ -14,7 +14,7 @@ export const makeIndicator = (type: IndicatorType, params?: number[], color?: st
 
 /** Saved in this browser. */
 type Settings = {
-  symbol: string; tf: Timeframe; style: ChartStyle; magnet: boolean; log: boolean; percent: boolean; invert: boolean;
+  symbol: string; tf: Timeframe; style: ChartStyle; magnet: boolean; log: boolean; percent: boolean; invert: boolean; /** Show the time left in the current candle. */ countdown: boolean;
   theme: ThemeName; up: string; down: string; grid: boolean; watchWidth: number; watchOpen: boolean; side: 'watch' | 'objects';
   /** The open list. The others wait in `lists`. */
   watchlist: string[]; listName: string; lists: { name: string; ids: string[] }[];
@@ -31,7 +31,7 @@ type Settings = {
   set: (p: Partial<Settings>) => void;
 };
 export const useSettings = create<Settings>()(persist((set) => ({
-  symbol: 'BTCUSDT', tf: '1h', style: 'candles', magnet: false, log: false, percent: false, invert: false,
+  symbol: 'BTCUSDT', tf: '1h', style: 'candles', magnet: false, log: false, percent: false, invert: false, countdown: true,
   theme: 'light', up: '', down: '', grid: true, watchWidth: 320, watchOpen: true, side: 'watch',
   watchlist: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'GOLD', 'SILVER', 'US30', 'US100', 'GER40', 'UK100', 'JP225', 'CHFJPY', 'AUDNZD', 'GBPAUD', 'EURCAD'],
   listName: 'Main', lists: [], pins: ['trend', 'hline', 'rect', 'fib', 'smc:Bullish OB'],
@@ -62,7 +62,7 @@ type Session = {
   status: 'loading' | 'ready' | 'error'; error: string; live: boolean; notice: string; /** Where the open chart's prices come from. */ source: Source;
   tool: ToolId | null; /** Smart money marking being placed, by id. */ preset: string | null; pointer: Pointer; selected: string[]; canPaste: boolean;
   /** Open right-click menu. `at` is set when it was opened on empty chart. */
-  menu: { x: number; y: number; at?: { x: number; y: number }; price?: number | null } | null;
+  menu: { x: number; y: number; at?: { x: number; y: number }; price?: number | null; /** Opened on the price scale. */ scale?: boolean } | null;
   /** Asks the drawing bar to focus its text box. */ typing: boolean;
   replay: 'off' | 'pick' | 'on'; playing: boolean; speed: number; cutoff: number; atEnd: boolean;
   paper: Paper; panel: 'backtest' | 'trades' | 'alerts' | null; dialog: 'symbol' | 'indicators' | 'settings' | 'smc' | 'drawing' | 'quick' | 'date' | 'layouts' | 'save' | 'shortcuts' | MobileSheet | null;

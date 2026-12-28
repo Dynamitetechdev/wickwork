@@ -25,6 +25,7 @@ export function run(id: CommandId, engine: ChartEngine) {
     snapshot: () => snapshot(engine), reset: () => engine.resetView(),
     // An axis is either logarithmic or in percent.
     invert: () => c.set({ invert: !c.invert }), log: () => c.set({ log: !c.log, percent: false }), percent: () => c.set({ percent: !c.percent, log: false }),
+    countdown: () => c.set({ countdown: !c.countdown }),
     maximise: () => s.set({ focus: !s.focus }),
     hideAll: () => { c.set({ hideAll: !c.hideAll }); s.set({ selected: [] }); }, lockAll: () => c.set({ lockAll: !c.lockAll }), magnet: () => c.set({ magnet: !c.magnet }), stay: () => c.set({ stay: !c.stay }),
     eraser: () => { const on = s.pointer === 'eraser'; armTool(engine, null); s.set({ pointer: on ? 'cross' : 'eraser' }); }, clear: () => draw.clear(),

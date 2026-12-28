@@ -31,6 +31,13 @@ export function foldPartial(bars: Bar[], seconds: number): Bar[] {
   return out;
 }
 
+/** Time left in a candle: 03:42, 02:48:22 or 3d 04h. */
+export function clock(seconds: number) {
+  const s = Math.max(0, Math.floor(seconds)), two = (n: number) => String(Math.floor(n)).padStart(2, '0');
+  if (s >= 86400) return `${Math.floor(s / 86400)}d ${two((s % 86400) / 3600)}h`;
+  return `${s >= 3600 ? `${two(s / 3600)}:` : ''}${two((s % 3600) / 60)}:${two(s % 60)}`;
+}
+
 /** First index whose time is >= t. */
 export function lowerBound(bars: { time: number }[], t: number): number {
   let lo = 0, hi = bars.length;

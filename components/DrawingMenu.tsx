@@ -5,6 +5,8 @@ import { uid, useSession, useSettings } from '@/lib/store';
 import { canLabel } from '@/lib/styles';
 import { fmt, getSymbol } from '@/lib/symbols';
 import { TOOLS, nameOf } from '@/lib/tools';
+import { show } from '@/lib/keys';
+import { run } from './commands';
 import { isMobile, useMobile } from '@/lib/mobile';
 import { askToNotify } from '@/lib/notify';
 import type { Drawing } from '@/lib/types';
@@ -21,7 +23,7 @@ function itemsFor(list: Drawing[], engine: ChartEngine, groups: () => void): Ite
     one && { name: trade ? 'Trade settings…' : info.levels ? 'Levels and settings…' : 'Settings…', icon: 'gear', act: () => set({ dialog: 'drawing' }) },
     one && (words || canLabel(d.tool)) && { name: d.text ? 'Edit text' : 'Add text', icon: 'text', act: () => set({ typing: true }) },
     one && d.tool === 'text' && { name: 'Background', on: !!d.boxed, stay: true, act: () => edit({ boxed: !d.boxed || undefined }) },
-    one && draw.alertable(d) && { name: alerted ? 'Alert is set' : d.tool === 'rect' ? 'Alert when price enters' : 'Alert when price touches', icon: 'bell', off: alerted, act: () => { askToNotify(); draw.addAlert(d); useSession.getState().toast('Alert set', 'It fires once and works while Wickwork is open in a tab.'); } },
+    one && draw.alertable(d) && { name: alerted ? 'Alert is set' : d.tool === 'rect' ? 'Alert when price enters' : 'Alert when price touches', icon: 'bell', off: alerted, act: () => { askToNotify(); draw.addAlert(d); useSession.getState().toast('Alert set', 'It fires once. Change that in the Alerts list. It works while Wickwork is open.'); } },
     list.every((x) => x.tool === 'fib' || x.tool === 'long' || x.tool === 'short') && { name: 'Reverse', icon: 'reverse', off: locked, act: () => draw.reverse(ids) },
     can('both') && { name: 'Extend left', on: all('extendLeft'), stay: true, act: () => edit({ extendLeft: !all('extendLeft') || undefined }) },
     can('right') && { name: 'Extend right', on: all('extend'), stay: true, act: () => edit({ extend: !all('extend') || undefined }) },
@@ -44,6 +46,12 @@ function groupItems(list: Drawing[], engine: ChartEngine, back: () => void): Ite
   return [{ name: 'Back', icon: 'prev', stay: true, act: back }, '-', { name: 'New group', icon: 'plus', act: () => draw.group(ids) },
     ...draw.groups().map((g): Item => ({ name: g, on: g === inside, act: () => draw.group(ids, g) })), list.some((d) => d.group) && { name: 'Take out of group', icon: 'close', act: () => draw.group(ids, null) }];
 }
+function scaleItems(engine: ChartEngine): Item[] {
+  const { countdown, log, percent, invert } = useSettings.getState(), on = (id: 'countdown' | 'log' | 'percent' | 'invert' | 'reset') => () => run(id, engine);
+  return [{ name: 'Countdown to candle close', on: countdown, act: on('countdown') }, '-',
+    { name: 'Logarithmic', on: log, key: show('Alt+L'), act: on('log') }, { name: 'Percentage', on: percent, key: show('Alt+P'), act: on('percent') }, { name: 'Invert', on: invert, key: show('Alt+I'), act: on('invert') }, '-',
+    { name: 'Reset view', icon: 'fit', key: show('Alt+R'), act: on('reset') }];
+}
 function chartItems(engine: ChartEngine, menu: { at?: { x: number; y: number }; price?: number | null }, all: Drawing[]): Item[] {
   const { draw } = engine, { symbol, alerts, hideAll, set } = useSettings.getState(), s = useSession.getState(), digits = getSymbol(symbol).digits, hidden = all.filter((d) => d.hidden);
   return [
@@ -65,7 +73,7 @@ export default function DrawingMenu({ engine }: { engine: ChartEngine }) {
 function Open({ engine, menu }: { engine: ChartEngine; menu: NonNullable<ReturnType<typeof useSession.getState>['menu']> }) {
   const ids = useSession((s) => s.selected), drawings = useSettings((s) => s.drawings[s.symbol]) ?? [], ref = useRef<HTMLDivElement>(null), mobile = useMobile(), [grouping, setGrouping] = useState(false);
   const list = drawings.filter((d) => ids.includes(d.id)), close = () => useSession.getState().set({ menu: null });
-  const items = menu.at ? chartItems(engine, menu, drawings) : !list.length ? [] : grouping ? groupItems(list, engine, () => setGrouping(false)) : itemsFor(list, engine, () => setGrouping(true));
+  const items = menu.scale ? scaleItems(engine) : menu.at ? chartItems(engine, menu, drawings) : !list.length ? [] : grouping ? groupItems(list, engine, () => setGrouping(false)) : itemsFor(list, engine, () => setGrouping(true));
   // Drop hidden entries, then any divider left at an edge or next to another.
   const shown = items.filter((x) => x !== false).filter((x, i, a) => x !== '-' || (i > 0 && i < a.length - 1 && a[i - 1] !== '-'));
   useEffect(() => {
@@ -86,7 +94,7 @@ function Open({ engine, menu }: { engine: ChartEngine; menu: NonNullable<ReturnT
     else if (e.key === 'ArrowUp') { e.preventDefault(); all[(i <= 0 ? all.length : i) - 1]?.focus(); }
   };
   return <>{mobile && <div className="menu-back" />}<div className="menu" ref={ref} role="menu" tabIndex={-1} onKeyDown={key} onContextMenu={(e) => e.preventDefault()} style={{ left: menu.x, top: menu.y }}>
-    {!menu.at && list.length > 0 && (mobile || list.length > 1) && <h3>{list.length > 1 ? `${list.length} drawings` : nameOf(list[0])}</h3>}
+    {!menu.at && !menu.scale && list.length > 0 && (mobile || list.length > 1) && <h3>{list.length > 1 ? `${list.length} drawings` : nameOf(list[0])}</h3>}
     {shown.map((x, i) => x === '-' ? <hr key={i} /> : <button key={x.name} role={x.on === undefined ? 'menuitem' : 'menuitemcheckbox'} aria-checked={x.on} className={x.danger ? 'danger' : ''} disabled={x.off} onClick={() => { if (!x.stay) close(); x.act(); }}>
       {x.on !== undefined ? <span style={{ width: 16, height: 16 }}>{x.on && <Icon name="check" size={16} />}</span> : x.icon ? <Icon name={x.icon} size={16} /> : <span style={{ width: 16 }} />}{x.name}{x.key && <kbd>{x.key}</kbd>}</button>)}
   </div></>;

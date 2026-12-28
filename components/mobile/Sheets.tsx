@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { ChartEngine } from '@/lib/engine';
 import { lastPrice } from '@/lib/feed';
+import AlertOptions, { type Frequency } from '../AlertOptions';
 import { askToNotify } from '@/lib/notify';
 import { uid, useSession, useSettings } from '@/lib/store';
 import { familyOf } from '@/lib/styles';
@@ -111,20 +112,22 @@ function Trade({ engine }: Props) {
 
 function AlertSheet() {
   const { symbol, id } = useSession((s) => s.editing), alerts = useSettings((s) => s.alerts), set = useSettings((s) => s.set), old = alerts.find((a) => a.id === id), { digits, name } = getSymbol(symbol), last = lastPrice(symbol);
-  const [price, setPrice] = useState(() => (old?.price ?? last)?.toFixed(digits) ?? ''), [when, setWhen] = useState<Alert['when']>(old?.when ?? 'cross'), [note, setNote] = useState(old?.note ?? '');
-  const value = Number(price), ok = price !== '' && Number.isFinite(value) && value > 0;
+  const [price, setPrice] = useState(() => (old?.price ?? last)?.toFixed(digits) ?? ''), [when, setWhen] = useState<Alert['when']>(old?.when ?? 'cross'), [note, setNote] = useState(old?.note ?? ''), [often, setOften] = useState<Frequency>({ repeat: old?.repeat, tf: old?.tf, remind: old?.remind }), tf = useSettings((s) => s.tf), drawn = old?.drawing;
+  const value = Number(price), ok = !!drawn || (price !== '' && Number.isFinite(value) && value > 0);
   const save = () => {
     askToNotify();
-    const next: Alert = { id: old?.id ?? uid(), symbol, price: value, when, note: note.trim(), side: last === null || last === value ? null : last > value ? 'above' : 'below', firedAt: null };
+    const next: Alert = { id: old?.id ?? uid(), symbol, price: value, when, note: note.trim(), side: drawn || last === null || last === value ? null : last > value ? 'above' : 'below', firedAt: null, ...often, ...(drawn && { drawing: drawn, price: old!.price, note: old!.note }) };
     set({ alerts: old ? alerts.map((a) => (a.id === old.id ? next : a)) : [next, ...alerts] });
-    close(); ses().toast(old ? 'Alert saved' : 'Alert set', `${symbol} at ${fmt(value, digits)}. It works while Wickwork is open.`);
+    close(); ses().toast(old ? 'Alert saved' : 'Alert set', `${symbol} ${drawn ? `touches ${old!.note}` : `at ${fmt(value, digits)}`}. It works while Wickwork is open.`);
   };
   return <Shell title={`${old ? 'Edit' : 'New'} alert: ${symbol}`}><form className="alert-form" onSubmit={(e) => { e.preventDefault(); if (ok) save(); }}>
     <p className="muted">{name}{last !== null && <>, now <span className="num">{fmt(last, digits)}</span></>}</p>
+    {drawn ? <p>Touches {old!.note}</p> : <>
     <label className="field"><span>Price</span><input className="num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
     {last !== null && <div className="seg" role="group" aria-label="Distance from the price now">{[-2, -1, -0.5, 0.5, 1, 2].map((n) => <button type="button" key={n} onClick={() => setPrice((last * (1 + n / 100)).toFixed(digits))}>{n > 0 ? '+' : '−'}{Math.abs(n)}%</button>)}</div>}
-    <Seg<Alert['when']> label="Alert when price" value={when} onPick={setWhen} options={[['cross', 'Crosses'], ['above', 'Goes above'], ['below', 'Goes below']]} />
-    <label className="field"><span>Note (optional)</span><input value={note} maxLength={60} onChange={(e) => setNote(e.target.value)} /></label>
+    <Seg<Alert['when']> label="Alert when price" value={when} onPick={setWhen} options={[['cross', 'Crosses'], ['above', 'Goes above'], ['below', 'Goes below']]} /></>}
+    <AlertOptions value={often} tf={tf} set={setOften} />
+    {!drawn && <label className="field"><span>Note (optional)</span><input value={note} maxLength={60} onChange={(e) => setNote(e.target.value)} /></label>}
     <button className="btn primary wide-btn" disabled={!ok}>{old ? 'Save alert' : 'Create alert'}</button></form></Shell>;
 }
 

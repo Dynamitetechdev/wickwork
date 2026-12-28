@@ -114,7 +114,7 @@ function IndicatorDialog() {
 }
 
 function SettingsDialog() {
-  const { theme, up, down, grid, set } = useSettings();
+  const { theme, up, down, grid, countdown, set } = useSettings();
   return (
     <Shell title="Settings">
       <div className="setting"><span>Theme</span><div className="seg">
@@ -123,7 +123,8 @@ function SettingsDialog() {
       <label className="setting"><span>Bullish candles</span><input type="color" value={up || THEMES[theme].up} onChange={(e) => set({ up: e.target.value })} /></label>
       <label className="setting"><span>Bearish candles</span><input type="color" value={down || THEMES[theme].down} onChange={(e) => set({ down: e.target.value })} /></label>
       <label className="setting"><span>Grid lines</span><input type="checkbox" checked={grid} onChange={(e) => set({ grid: e.target.checked })} /></label>
-      <div className="setting"><span className="muted">Saved in this browser</span><button className="btn" onClick={() => set({ theme: 'light', up: '', down: '', grid: true })}>Reset to defaults</button></div>
+      <label className="setting"><span>Countdown to candle close<small>Time left, beside the price</small></span><input type="checkbox" checked={countdown} onChange={(e) => set({ countdown: e.target.checked })} /></label>
+      <div className="setting"><span className="muted">Saved in this browser</span><button className="btn" onClick={() => set({ theme: 'light', up: '', down: '', grid: true, countdown: true })}>Reset to defaults</button></div>
     </Shell>
   );
 }

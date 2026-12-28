@@ -1,6 +1,8 @@
 'use client';
 import { AreaSeries, ColorType, createChart, type UTCTimestamp } from 'lightweight-charts';
 import { useEffect, useRef, useState } from 'react';
+import { patchAlert, stopRinging } from '@/lib/alarm';
+import { attached, describe } from '@/lib/alerts';
 import { STRATEGIES, runBacktest, type BacktestConfig, type BacktestResult, type StrategyId } from '@/lib/backtest';
 import type { ChartEngine } from '@/lib/engine';
 import { useMobile } from '@/lib/mobile';
@@ -10,6 +12,7 @@ import { START_BALANCE, uid, useSession, useSettings } from '@/lib/store';
 import { fmt, getSymbol } from '@/lib/symbols';
 import { C, FONT, alpha } from '@/lib/theme';
 import type { Alert, Trade } from '@/lib/types';
+import AlertOptions, { type Frequency } from './AlertOptions';
 import { NumberField } from './Dialogs';
 import Icon from './Icon';
 
@@ -110,32 +113,43 @@ function Practice({ engine }: Props) {
 }
 
 function Alerts() {
-  const saved = useSettings((s) => s.alerts), drawings = useSettings((s) => s.drawings), symbol = useSettings((s) => s.symbol), set = useSettings((s) => s.set);
-  const alerts = saved.filter((a) => !a.drawing || drawings[a.symbol]?.some((d) => d.id === a.drawing));
-  const has = !!useQuote(symbol), digits = getSymbol(symbol).digits;
-  const [price, setPrice] = useState(''), [dir, setDir] = useState<Alert['when']>('cross'), [note, setNote] = useState('');
-  useEffect(() => { const p = lastPrice(symbol); setPrice(p === null ? '' : p.toFixed(digits)); }, [symbol, has, digits]);
-  const value = Number(price), ok = price !== '' && Number.isFinite(value) && value > 0;
-  const add = () => {
+  const saved = useSettings((s) => s.alerts), drawings = useSettings((s) => s.drawings), open = useSettings((s) => s.symbol), tf = useSettings((s) => s.tf), set = useSettings((s) => s.set);
+  const alerts = saved.filter((a) => attached(a, drawings)), [id, setId] = useState<string | null>(null), old = alerts.find((a) => a.id === id);
+  const symbol = old?.symbol ?? open, has = !!useQuote(symbol), digits = getSymbol(symbol).digits;
+  const [price, setPrice] = useState(''), [dir, setDir] = useState<Alert['when']>('cross'), [note, setNote] = useState(''), [often, setOften] = useState<Frequency>({});
+  useEffect(() => { if (old) return; const p = lastPrice(symbol); setPrice(p === null ? '' : p.toFixed(digits)); }, [symbol, has, digits, !old]);
+  const value = Number(price), ok = !!old?.drawing || (price !== '' && Number.isFinite(value) && value > 0);
+  const edit = (a: Alert) => { setId(a.id); setPrice(a.price.toFixed(getSymbol(a.symbol).digits)); setDir(a.when); setNote(a.drawing ? '' : a.note); setOften({ repeat: a.repeat, tf: a.tf, remind: a.remind }); };
+  const reset = () => { if (old) setOften({}); setId(null); setNote(''); };
+  const save = () => {
     if (!ok) return;
-    const last = lastPrice(symbol);
+    const last = lastPrice(symbol), base = { id: old?.id ?? uid(), symbol, firedAt: null, ...often };
     askToNotify();
-    set({ alerts: [{ id: uid(), symbol, price: value, when: dir, note: note.trim(), side: last === null || last === value ? null : last > value ? 'above' : 'below', firedAt: null }, ...saved] });
-    setNote('');
+    const next: Alert = old?.drawing ? { ...base, price: old.price, when: old.when, note: old.note, drawing: old.drawing, side: null }
+      : { ...base, price: value, when: dir, note: note.trim(), side: last === null || last === value ? null : last > value ? 'above' : 'below' };
+    set({ alerts: old ? saved.map((a) => (a.id === old.id ? next : a)) : [next, ...saved] });
+    reset();
   };
   return <div className="bt">
-    <form onSubmit={(e) => { e.preventDefault(); add(); }}>
-      <label className="field"><span>{symbol} price</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
-      <label className="field"><span>Alert when price</span><select value={dir} onChange={(e) => setDir(e.target.value as Alert['when'])}><option value="cross">Crosses either way</option><option value="above">Crosses above</option><option value="below">Crosses below</option></select></label>
-      <label className="field wide"><span>Note (optional)</span><input value={note} maxLength={60} onChange={(e) => setNote(e.target.value)} /></label>
-      <button className="btn primary wide" disabled={!ok}>Create alert</button>
-      <p className="rule">Drag an alert’s line on the chart to move it. Alerts are checked while Wickwork is open in a tab.</p>
+    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+      {old?.drawing ? <p className="wide">{symbol} touches {old.note}</p> : <>
+        <label className="field"><span>{symbol} price</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+        <label className="field"><span>Alert when price</span><select value={dir} onChange={(e) => setDir(e.target.value as Alert['when'])}><option value="cross">Crosses either way</option><option value="above">Crosses above</option><option value="below">Crosses below</option></select></label></>}
+      <AlertOptions value={often} tf={tf} set={setOften} />
+      {!old?.drawing && <label className="field wide"><span>Note (optional)</span><input value={note} maxLength={60} onChange={(e) => setNote(e.target.value)} /></label>}
+      <button className={old ? 'btn primary' : 'btn primary wide'} disabled={!ok}>{old ? 'Save alert' : 'Create alert'}</button>
+      {old && <button type="button" className="btn" onClick={reset}>Cancel</button>}
+      <p className="rule">“Every time” rests for a minute after it fires. Drag an alert’s line on the chart to move it. Alerts are checked while Wickwork is open in a tab.</p>
     </form>
     <ul className="alerts">
       {alerts.map((a) => <li key={a.id} className={a.firedAt ? 'fired' : ''}>
-        <button className="pick" onClick={() => set({ symbol: a.symbol })}><b>{a.symbol}</b><span>{a.drawing ? `touches ${a.note}` : <>{{ cross: 'crosses', above: 'crosses above', below: 'crosses below' }[a.when]} {fmt(a.price, getSymbol(a.symbol).digits)}{a.note && `, ${a.note}`}</>}</span></button>
-        {a.firedAt ? <><small>Fired {when(a.firedAt / 1000)} UTC</small><button className="btn small" onClick={() => set({ alerts: saved.map((x) => (x.id === a.id ? { ...x, firedAt: null, side: null } : x)) })}>Re-arm</button></> : a.paused ? <button className="btn small" onClick={() => set({ alerts: saved.map((x) => (x.id === a.id ? { ...x, paused: undefined, side: null } : x)) })}>Resume</button> : <small>Waiting</small>}
-        <button className="icon" aria-label="Delete alert" onClick={() => set({ alerts: saved.filter((x) => x.id !== a.id) })}><Icon name="trash" size={16} /></button>
+        <button className="pick" onClick={() => set({ symbol: a.symbol })}><b>{a.symbol}</b><span>{a.drawing ? `touches ${a.note}` : <>{{ cross: 'crosses', above: 'crosses above', below: 'crosses below' }[a.when]} {fmt(a.price, getSymbol(a.symbol).digits)}{a.note && `, ${a.note}`}</>}<small>{describe(a)}</small></span></button>
+        {a.ringing ? <button className="btn small primary" onClick={() => stopRinging(a.id)}>Stop ringing</button>
+          : a.firedAt ? <><small>Fired {when(a.firedAt / 1000)} UTC</small><button className="btn small" onClick={() => patchAlert(a.id, { firedAt: null, side: null })}>Re-arm</button></>
+          : a.paused ? <button className="btn small" onClick={() => patchAlert(a.id, { paused: undefined, side: null, seen: undefined })}>Resume</button>
+          : <small>{a.lastAt ? `Fired ${a.count}×, last ${when(a.lastAt / 1000)} UTC` : 'Waiting'}</small>}
+        <button className="icon" aria-label="Edit alert" title="Edit" onClick={() => edit(a)}><Icon name="gear" size={16} /></button>
+        <button className="icon" aria-label="Delete alert" onClick={() => { if (a.id === id) reset(); set({ alerts: saved.filter((x) => x.id !== a.id) }); }}><Icon name="trash" size={16} /></button>
       </li>)}
       {!alerts.length && <li className="empty">No alerts yet.</li>}
     </ul>
@@ -143,7 +157,7 @@ function Alerts() {
 }
 
 export default function Panel({ engine }: Props) {
-  const mobile = useMobile(), panel = useSession((s) => s.panel), set = useSession((s) => s.set), waiting = useSettings((s) => s.alerts.filter((a) => !a.firedAt && !a.paused && (!a.drawing || s.drawings[a.symbol]?.some((d) => d.id === a.drawing))).length);
+  const mobile = useMobile(), panel = useSession((s) => s.panel), set = useSession((s) => s.set), waiting = useSettings((s) => s.alerts.filter((a) => !a.firedAt && !a.paused && attached(a, s.drawings)).length);
   const tabs = [['backtest', 'Backtest'], ['trades', 'Practice trades'], ['alerts', waiting ? `Alerts (${waiting})` : 'Alerts']] as const;
   // On a phone it opens from the menu, under a chart that stays in view. Alerts have their own tab there.
   if (mobile && (!panel || panel === 'alerts')) return null;

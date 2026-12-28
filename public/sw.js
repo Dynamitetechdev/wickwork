@@ -3,5 +3,5 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((all) => (all[0] ? all[0].focus() : self.clients.openWindow('/'))));
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then((all) => { all.forEach((c) => c.postMessage({ seen: e.notification.tag })); return all[0] ? all[0].focus() : self.clients.openWindow('/'); }));
 });

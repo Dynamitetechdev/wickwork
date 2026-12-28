@@ -515,6 +515,7 @@ export class DrawingController {
 
   menu = (ev: MouseEvent) => {
     const p = this.e.local(ev);
+    if (!p && !this.touch && this.e.onScale(ev)) { ev.preventDefault(); this.select([]); return ses.getState().set({ menu: { x: ev.clientX, y: ev.clientY, scale: true } }); }
     if (!p || !this.e.ready()) return;
     ev.preventDefault();
     if (this.touch || ses.getState().replay === 'pick') return;
