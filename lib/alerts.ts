@@ -34,7 +34,7 @@ export function candleStart(t: number, tf: Timeframe) {
 }
 /** Price can wobble over a level many times a second, so a repeating alert rests this long between firings. */
 export const REST = 60000;
-const fire = (a: Alert, now: number): Alert => ({ ...a, ...(a.repeat ? { lastAt: now, count: (a.count ?? 0) + 1 } : { firedAt: now }), ...(a.remind && { ringing: now }) });
+const fire = (a: Alert, now: number): Alert => ({ ...a, ...(a.repeat ? { lastAt: now, count: (a.count ?? 0) + 1 } : { firedAt: now }), ringing: a.remind === 0 ? undefined : now });
 type Outcome = { next: Alert; fired: boolean };
 
 /** Applies a live price's verdict. `now` is in milliseconds. */
@@ -65,7 +65,7 @@ export function judgeCloses(a: Alert, bars: Bar[], now: number, d?: Drawing | nu
 /** How often it goes off, in words. */
 export function describe(a: Alert) {
   const how = a.repeat === 'always' ? 'Every time' : a.repeat === 'bar' ? `Once per ${a.tf} candle` : a.repeat === 'close' ? `When a ${a.tf} candle closes` : 'Once';
-  return a.remind ? `${how}, rings every ${a.remind === 1 ? 'minute' : `${a.remind} minutes`}` : how;
+  return `${how}, ${a.remind === undefined ? 'alarm until stopped' : a.remind ? `rings every ${a.remind === 1 ? 'minute' : `${a.remind} minutes`}` : 'rings once'}`;
 }
 /** Alerts on a deleted drawing stay saved in case the deletion is undone. */
 export const attached = (a: Alert, drawings: Record<string, Drawing[]>) => !a.drawing || !!drawings[a.symbol]?.some((d) => d.id === a.drawing);

@@ -1,6 +1,6 @@
 import { attached, checkAlert, checkDrawing, judge, judgeCloses } from './alerts';
 import { fetchBars, onAnyTick } from './feed';
-import { notify } from './notify';
+import { notify, unnotify } from './notify';
 import { useSession, useSettings } from './store';
 import { fmt, getSymbol, type Source } from './symbols';
 import { nameOf } from './tools';
@@ -8,8 +8,38 @@ import { TF_SECONDS, type Alert, type Drawing, type Timeframe } from './types';
 
 let audio: AudioContext | null = null;
 /** Creating an AudioContext blocks the page for ~100 ms, so it happens when an alert is set, never on a chart click. */
-export const prepareAudio = () => { audio ??= new AudioContext(); };
-const unlockAudio = () => { if (audio?.state === 'suspended') void audio.resume(); };
+export function prepareAudio() {
+  if (!audio) { audio = new AudioContext(); audio.onstatechange = heardState; }
+  heardState(); syncAlarm();
+}
+/** Browsers keep a page silent until it has been clicked or tapped. */
+const heardState = () => { const muted = audio?.state !== 'running'; if (useSession.getState().muted !== muted) useSession.getState().set({ muted }); };
+const unlockAudio = () => { if (audio && audio.state !== 'running') void audio.resume(); };
+
+/** A trill and a short gap, like a telephone. The browser loops it by itself, so a tab in the background keeps sounding on time. */
+function ringtone(ctx: AudioContext) {
+  const rate = ctx.sampleRate, buffer = ctx.createBuffer(1, Math.round(rate * 1.8), rate), out = buffer.getChannelData(0), note = 0.1;
+  for (let i = 0; i < rate * 1.2; i++) {
+    const t = i / rate, at = t % note, f = Math.floor(t / note) % 2 ? 1175 : 880, w = 2 * Math.PI * f * at;
+    // Overtones carry through a room, and soft edges avoid clicks.
+    out[i] = 0.55 * (Math.sin(w) + 0.45 * Math.sin(2 * w) + 0.3 * Math.sin(3 * w)) * Math.min(1, at / 0.006, (note - at) / 0.006);
+  }
+  return buffer;
+}
+let tone: AudioBuffer | null = null, alarm: AudioBufferSourceNode | null = null;
+function play(loop: boolean) {
+  const node = audio!.createBufferSource();
+  node.buffer = tone ??= ringtone(audio!); node.loop = loop; node.connect(audio!.destination); node.start();
+  return node;
+}
+/** Sounds for as long as any alert that wants an alarm is ringing. */
+function syncAlarm() {
+  const { alerts, drawings } = useSettings.getState(), on = alerts.some((a) => a.ringing && a.remind === undefined && attached(a, drawings));
+  if (on && !alarm && audio) alarm = play(true);
+  else if (!on && alarm) { alarm.stop(); alarm = null; }
+}
+/** Lets someone set their volume before relying on it. */
+export function tryAlarm() { prepareAudio(); void audio!.resume().then(() => { if (!alarm) play(false); }); }
 function chime() {
   if (!audio) return;
   [660, 880].forEach((f, i) => {
@@ -21,7 +51,7 @@ function chime() {
 
 const cfg = useSettings, drawingOf = (a: Alert): Drawing | null => (a.drawing && cfg.getState().drawings[a.symbol]?.find((x) => x.id === a.drawing)) || null;
 export const patchAlert = (id: string, p: Partial<Alert>) => cfg.getState().set({ alerts: cfg.getState().alerts.map((a) => (a.id === id ? { ...a, ...p } : a)) });
-export const stopRinging = (id: string) => patchAlert(id, { ringing: undefined });
+export const stopRinging = (id: string) => { patchAlert(id, { ringing: undefined }); void unnotify(id); };
 
 /** What an alert is about, for its message while it rings. */
 export function ringTitle(a: Alert) {
@@ -31,7 +61,8 @@ export function ringTitle(a: Alert) {
 function announce(a: Alert, title: string, body: string) {
   // A ringing alert has its own message with a Stop button.
   if (!a.ringing) useSession.getState().toast(title, body);
-  chime(); void notify(title, body, a.id, () => stopRinging(a.id));
+  if (a.remind !== undefined) chime();
+  void notify(title, body, a.id, () => stopRinging(a.id), !!a.ringing);
 }
 
 function onPrice(id: string, price: number, source: Source) {
@@ -88,13 +119,14 @@ function ringAgain() {
   if (!again.length) return;
   set({ alerts: alerts.map((a) => (again.includes(a) ? { ...a, ringing: now } : a)) });
   chime();
-  for (const a of again) void notify(ringTitle(a), 'Still waiting for you. Click to stop the reminders.', a.id, () => stopRinging(a.id));
+  for (const a of again) void notify(ringTitle(a), 'Still waiting for you. Click to stop the reminders.', a.id, () => stopRinging(a.id), true);
 }
 
 export function startAlarms() {
   const off = onAnyTick(onPrice), timer = setInterval(ringAgain, 2000), worker = navigator.serviceWorker;
   // Clicking the notification counts as having seen it.
   const heard = (e: MessageEvent) => { if (typeof e.data?.seen === 'string') stopRinging(e.data.seen); };
-  worker?.addEventListener('message', heard); window.addEventListener('pointerdown', unlockAudio);
-  return () => { off(); clearInterval(timer); worker?.removeEventListener('message', heard); window.removeEventListener('pointerdown', unlockAudio); };
+  const unsub = cfg.subscribe(syncAlarm), wakes = ['pointerdown', 'pointerup', 'keydown'];
+  worker?.addEventListener('message', heard); wakes.forEach((k) => window.addEventListener(k, unlockAudio, true)); syncAlarm();
+  return () => { off(); clearInterval(timer); worker?.removeEventListener('message', heard); wakes.forEach((k) => window.removeEventListener(k, unlockAudio, true)); unsub(); alarm?.stop(); alarm = null; };
 }

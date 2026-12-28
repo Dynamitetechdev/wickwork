@@ -138,7 +138,7 @@ export default function Workspace() {
   const { symbol, tf, style, log, percent, invert, countdown, indicators, alerts, drawings, theme, up, down, grid, watchWidth, watchOpen, smc, hideAll, lockAll, account, risk } = useSettings();
   // Set before children paint, so canvas and CSS always agree.
   useMemo(() => applyTheme(theme, up, down), [theme, up, down]);
-  const { status, error, live, notice, tool, selected, replay, toasts, pointer, tab, focus, panel, source } = useSession();
+  const { status, error, live, notice, tool, selected, replay, toasts, pointer, tab, focus, panel, source, muted } = useSession();
 
   useEffect(() => {
     // The legend is written straight to the DOM so crosshair moves never go through React.
@@ -175,7 +175,8 @@ export default function Workspace() {
   useEffect(() => { engine?.repaint(); }, [engine, selected, tool, replay, smc, hideAll, lockAll, account, risk]);
   useEffect(() => { engine?.setCountdown(countdown); }, [engine, countdown]);
   useEffect(() => { engine?.setPointer(pointer); }, [engine, pointer]);
-  useEffect(() => { document.title = `${symbol} ${tf} · Wickwork`; }, [symbol, tf]);
+  const loud = ringing[0] && ringTitle(ringing[0]);
+  useEffect(() => { document.title = loud ? `🔔 ${loud}` : `${symbol} ${tf} · Wickwork`; }, [symbol, tf, loud]);
 
   useEffect(() => {
     if (!engine) return;
@@ -249,6 +250,6 @@ export default function Workspace() {
     {engine && <QuickDialogs engine={engine} />}
     {engine && <DrawingSettings engine={engine} />}
     {engine && <DrawingMenu engine={engine} />}
-    <div className="toasts" aria-live="assertive">{ringing.map((a) => <div key={a.id} className="toast ringing"><Icon name="bell" /><div><b>{ringTitle(a)}</b><span>{a.note && !a.drawing ? `${a.note}. ` : ''}Rings every {a.remind === 1 ? 'minute' : `${a.remind} minutes`} until you stop it</span></div><button className="btn" onClick={() => stopRinging(a.id)}>Stop</button></div>)}{toasts.map((t) => <div key={t.id} className="toast" onClick={() => useSession.getState().set({ toasts: useSession.getState().toasts.filter((x) => x !== t) })}><Icon name="bell" /><div><b>{t.title}</b><span>{t.body}</span></div></div>)}</div>
+    <div className="toasts" aria-live="assertive">{waiting && muted && <div className="toast"><Icon name="bell" /><div><b>Alert sound is off</b><span>{mobile ? 'Tap' : 'Click'} anywhere so your browser lets alarms play.</span></div></div>}{ringing.map((a) => <div key={a.id} className="toast ringing"><Icon name="bell" /><div><b>{ringTitle(a)}</b><span>{a.note && !a.drawing ? `${a.note}. ` : ''}{a.remind ? `Rings every ${a.remind === 1 ? 'minute' : `${a.remind} minutes`} until you stop it` : 'Alarm on until you stop it'}</span></div><button className="btn" onClick={() => stopRinging(a.id)}>Stop</button></div>)}{toasts.map((t) => <div key={t.id} className="toast" onClick={() => useSession.getState().set({ toasts: useSession.getState().toasts.filter((x) => x !== t) })}><Icon name="bell" /><div><b>{t.title}</b><span>{t.body}</span></div></div>)}</div>
   </div>;
 }

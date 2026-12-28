@@ -213,7 +213,9 @@ const run = (a: Alert, ticks: [at: number, price: number][]) => ticks.filter(([a
 test('an alert set to fire once stops, and a repeating one rests a minute between firings', () => {
   const ticks: [number, number][] = [[1, 101], [2, 99], [3, 101], [70, 102], [80, 99], [90, 101], [150, 99]];
   const once = judge(repeating({}), checkAlert(repeating({}), 101), T0 * 1000).next;
-  assert.equal(once.firedAt, T0 * 1000);
+  assert.ok(once.firedAt === T0 * 1000 && once.ringing === T0 * 1000, 'sounds until stopped unless told otherwise');
+  assert.equal(judge(repeating({ remind: 0 }), checkAlert(repeating({}), 101), T0 * 1000).next.ringing, undefined);
+  assert.deepEqual([describe(repeating({})), describe(repeating({ remind: 0 }))], ['Once, alarm until stopped', 'Once, rings once']);
   assert.deepEqual(run(repeating({ repeat: 'always' }), ticks), [1, 80, 150]);
   assert.deepEqual(run(repeating({ repeat: 'always' }), [[1, 101], [100, 102], [200, 103]]), [1], 'staying past the level is not a new crossing');
   assert.deepEqual(run(repeating({ repeat: 'always', when: 'above' }), [[1, 101], [100, 99], [200, 101]]), [1, 200]);

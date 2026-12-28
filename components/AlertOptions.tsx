@@ -1,4 +1,5 @@
 'use client';
+import { tryAlarm } from '@/lib/alarm';
 import { TIMEFRAMES, type Alert, type Timeframe } from '@/lib/types';
 
 export type Frequency = Pick<Alert, 'repeat' | 'tf' | 'remind'>;
@@ -11,6 +12,7 @@ export default function AlertOptions({ value, tf, set }: { value: Frequency; /**
       set({ ...value, repeat: r, tf: r === 'bar' || r === 'close' ? value.tf ?? tf : undefined });
     }}><option value="once">Once, then stop</option><option value="always">Every time</option><option value="bar">Once per candle</option><option value="close">When a candle closes</option></select></label>
     {candles && <label className="field"><span>Candle</span><select value={value.tf ?? tf} onChange={(e) => set({ ...value, tf: e.target.value as Timeframe })}>{TIMEFRAMES.map((t) => <option key={t}>{t}</option>)}</select></label>}
-    <label className="field wide"><span>Sound</span><select value={remind ?? 0} onChange={(e) => set({ ...value, remind: Number(e.target.value) || undefined })}><option value={0}>Ring once</option><option value={1}>Ring every minute until I stop it</option><option value={5}>Ring every 5 minutes until I stop it</option></select></label>
+    <label className="field wide"><span>Sound</span><select value={remind ?? 'alarm'} onChange={(e) => set({ ...value, remind: e.target.value === 'alarm' ? undefined : Number(e.target.value) })}><option value="alarm">Alarm until I stop it</option><option value={1}>Ring every minute until I stop it</option><option value={5}>Ring every 5 minutes until I stop it</option><option value={0}>Ring once</option></select></label>
+    {remind === undefined && <button type="button" className="btn wide" onClick={tryAlarm}>Test the alarm</button>}
   </>;
 }

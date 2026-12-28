@@ -60,7 +60,7 @@ Narrow screens, and phones held sideways, get their own layout (`components/mobi
 
 - Tap to select, hold for a menu, double-tap for settings. Dragging moves a drawing only once it is selected, so panning never shifts a zone by accident.
 - With a tool armed, tap to place a point, or drag to aim the crosshair first and then tap.
-- Alerts are checked while the app is open. Each can fire once, on every crossing, once per candle, or only when a candle closes past the level, and can keep ringing until stopped. Alerts that reach a closed app would need a server that watches prices, which this project does not have.
+- Alerts are checked while the app is open. Each can fire once, on every crossing, once per candle, or only when a candle closes past the level, and sounds an alarm until stopped, unless set to ring now and then or once. Alerts that reach a closed app would need a server that watches prices, which this project does not have.
 
 ## Capital.com prices
 

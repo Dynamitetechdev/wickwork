@@ -69,7 +69,7 @@ type Session = {
   toasts: { id: string; title: string; body: string }[];
   /** Phone layout: the open tab, and whether everything but the chart is hidden, which the desktop can do too. */
   tab: Tab; focus: boolean;
-  /** Taps add to the selection. */ multi: boolean;
+  /** Taps add to the selection. */ multi: boolean; /** The browser will not play sound until the page is clicked. */ muted: boolean;
   /** Points placed so far, and whether the crosshair has been moved for the next one. */
   step: { n: number; aimed: boolean };
   /** What the alert sheet is for. */ editing: { symbol: string; id?: string };
@@ -80,7 +80,7 @@ export const useSession = create<Session>()((set) => ({
   status: 'loading', error: '', live: false, notice: '', source: 'binance', tool: null, preset: null, pointer: 'cross', selected: [], canPaste: false, menu: null, typing: false,
   replay: 'off', playing: false, speed: 4, cutoff: 0, atEnd: false,
   paper: freshPaper(), panel: null, dialog: null, toasts: [],
-  tab: 'chart', focus: false, multi: false, step: { n: 0, aimed: false }, editing: { symbol: '' },
+  tab: 'chart', focus: false, multi: false, muted: false, step: { n: 0, aimed: false }, editing: { symbol: '' },
   set,
   toast: (title, body) => {
     const id = uid();

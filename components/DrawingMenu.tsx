@@ -23,7 +23,7 @@ function itemsFor(list: Drawing[], engine: ChartEngine, groups: () => void): Ite
     one && { name: trade ? 'Trade settings…' : info.levels ? 'Levels and settings…' : 'Settings…', icon: 'gear', act: () => set({ dialog: 'drawing' }) },
     one && (words || canLabel(d.tool)) && { name: d.text ? 'Edit text' : 'Add text', icon: 'text', act: () => set({ typing: true }) },
     one && d.tool === 'text' && { name: 'Background', on: !!d.boxed, stay: true, act: () => edit({ boxed: !d.boxed || undefined }) },
-    one && draw.alertable(d) && { name: alerted ? 'Alert is set' : d.tool === 'rect' ? 'Alert when price enters' : 'Alert when price touches', icon: 'bell', off: alerted, act: () => { askToNotify(); draw.addAlert(d); useSession.getState().toast('Alert set', 'It fires once. Change that in the Alerts list. It works while Wickwork is open.'); } },
+    one && draw.alertable(d) && { name: alerted ? 'Alert is set' : d.tool === 'rect' ? 'Alert when price enters' : 'Alert when price touches', icon: 'bell', off: alerted, act: () => { askToNotify(); draw.addAlert(d); useSession.getState().toast('Alert set', 'An alarm sounds until you stop it. Change that in the Alerts list. It works while Wickwork is open.'); } },
     list.every((x) => x.tool === 'fib' || x.tool === 'long' || x.tool === 'short') && { name: 'Reverse', icon: 'reverse', off: locked, act: () => draw.reverse(ids) },
     can('both') && { name: 'Extend left', on: all('extendLeft'), stay: true, act: () => edit({ extendLeft: !all('extendLeft') || undefined }) },
     can('right') && { name: 'Extend right', on: all('extend'), stay: true, act: () => edit({ extend: !all('extend') || undefined }) },
