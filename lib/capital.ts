@@ -11,22 +11,30 @@ export const hasCapital = () => { const e = env(); return !!(e.key && e.login &&
 
 type Tokens = { cst: string; token: string };
 let session: Promise<Tokens> | null = null, blockedUntil = 0;
-/** One login is shared by every request. Capital.com allows 20 in 5 minutes, so a failed one is not retried straight away. */
+const reach = (url: string, init: RequestInit) => fetch(url, init).catch(() => { throw new Error('Could not reach Capital.com'); });
+const pause = (ms: number) => new Promise((f) => setTimeout(f, ms));
+/** Too many requests at once, or trouble at their end. Worth another try, unlike a wrong password. */
+const passing = (status: number) => status === 429 || status >= 500;
+/** One login is shared by every request on this server. Capital.com allows one a second and 20 in 5 minutes, and a host may run several servers, so a clash waits its turn. */
 function login(): Promise<Tokens> {
   if (session) return session;
   if (Date.now() < blockedUntil) return Promise.reject(new Error('Capital.com sign-in failed a moment ago'));
+  let refused = false;
   const e = env();
-  const job = (async () => {
-    const res = await fetch(`${e.host}/api/v1/session`, {
+  const attempt = async (left: number): Promise<Tokens> => {
+    const res = await reach(`${e.host}/api/v1/session`, {
       method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(10000),
       headers: { 'X-CAP-API-KEY': e.key!, 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier: e.login, password: e.password, encryptedPassword: false }),
     });
     const cst = res.headers.get('CST'), token = res.headers.get('X-SECURITY-TOKEN');
+    if (passing(res.status) && left) { await pause(1100 + Math.random() * 900); return attempt(left - 1); }
+    refused = !passing(res.status);
     if (!res.ok || !cst || !token) throw new Error(`Capital.com sign-in failed: ${(await res.json().catch(() => null))?.errorCode ?? res.status}`);
     return { cst, token };
-  })();
+  };
+  const job = attempt(2);
   session = job;
-  job.catch(() => { if (session === job) session = null; blockedUntil = Date.now() + 60000; });
+  job.catch(() => { if (session === job) session = null; blockedUntil = Date.now() + (refused ? 60000 : 5000); });
   return job;
 }
 
@@ -34,11 +42,12 @@ export class CapitalError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
-async function get(path: string, again = true): Promise<any> {
+async function get(path: string, left = 2): Promise<any> {
   const now = login(), { cst, token } = await now;
-  const res = await fetch(env().host + path, { headers: { CST: cst, 'X-SECURITY-TOKEN': token }, cache: 'no-store', signal: AbortSignal.timeout(10000) });
+  const res = await reach(env().host + path, { headers: { CST: cst, 'X-SECURITY-TOKEN': token }, cache: 'no-store', signal: AbortSignal.timeout(10000) });
   // Sessions end after 10 idle minutes.
-  if (res.status === 401 && again) { if (session === now) session = null; return get(path, false); }
+  if (res.status === 401 && left) { if (session === now) session = null; return get(path, left - 1); }
+  if (passing(res.status) && left) { await pause(1100); return get(path, left - 1); }
   const body = await res.json().catch(() => null);
   if (!res.ok) throw new CapitalError(res.status, `Capital.com: ${body?.errorCode ?? res.status}`);
   return body;

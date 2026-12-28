@@ -11,7 +11,7 @@ For the smoothest result use `npm run build && npm start`.
 ## Data
 
 - Crypto: Binance public market data (spot), streamed live.
-- Forex, metals, indices: Capital.com when it is set up (see below), and Yahoo otherwise. A chart stays on the source it started with.
+- Forex, metals, indices: Capital.com when it is set up (see below), and then nothing comes from Yahoo. Without it they all use Yahoo, as described in the next two points.
 - Yahoo is used for US30, US100, US500 and JP225 as futures, because the cash indices only trade a few hours a day. GER40 and UK100 have no free near-24-hour source, so they keep their overnight jumps until Capital.com is set up.
 - Yahoo Finance's unofficial chart endpoint, refreshed every 15 seconds. It may be delayed, and history is limited to about 7 days at 1m, 60 days at 5m/15m and 2 years at 1h/4h.
 
@@ -19,7 +19,14 @@ Add symbols in `lib/symbols.ts`. Drawings, alerts and layout are saved in the br
 
 ## Keys
 
-`/` symbols, `Space` play/pause replay, `←` `→` step, `⌘Z` / `⇧⌘Z` undo and redo drawing, `⌘D` duplicate, `Enter` open the selected drawing's settings or text, `⌫` delete selected, `P` path, `E` eraser, `Esc` cancel. Tool shortcuts are in the toolbar tooltips.
+They follow TradingView. Press `?` in the app for the full list, or `⌘K` to find any tool, indicator, symbol or command by name. On Windows, `⌘` is `Ctrl` and `⌥` is `Alt`.
+
+- Draw: `⌥T` trend line, `⌥H` horizontal, `⌥V` vertical, `⌥C` cross, `⌥F` fib, `⌥⇧R` rectangle. Single letters work too and are in the toolbar tooltips.
+- Chart: `←` `→` scroll, `⌘←` `⌘→` further, `⌘↑` `⌘↓` zoom, `⌥G` go to date, `⌥R` reset, `⌥L` log, `⌥P` percent, `⌥I` invert, `⌥S` snapshot, `⌥↩` maximise, `/` indicators, `⌘S` save layout, `.` load layout.
+- Replay: `⇧↓` or `Space` play and pause, `⇧→` forward, `⇧←` back.
+- Watchlist: `↓` or `Space` next, `↑` or `⇧Space` previous, `⌥W` add the open symbol, `W` show or hide.
+
+All of them are in `lib/keys.ts`, apart from tool shortcuts, which sit with each tool in `lib/tools.ts`.
 
 ## Drawing tools
 
@@ -31,7 +38,7 @@ The left toolbar groups the tools; the small arrow beside each button opens the 
 
 ## Working with drawings
 
-Click selects, drag moves, handles reshape. Double-click opens settings (style, coordinates, visibility), or the text of a note. Right-click, or a long press on touch, opens a menu that fits the drawing. `Shift`-click adds to the selection and `Shift`-drag on empty chart draws a selection box. `⌘C` / `⌘V` also work across symbols. Arrow keys nudge, ten times as far with `Shift`; left and right step the replay instead while one is running. The Objects tab beside the watchlist lists everything on the chart.
+Click selects, drag moves, handles reshape. Double-click opens settings (style, coordinates, visibility), or the text of a note. Right-click, or a long press on touch, opens a menu that fits the drawing. `⌘`-click selects several, `⌘`-drag clones, and `⌘`-drag on empty chart draws a selection box. `Shift`-click measures. `Shift` keeps lines level, upright or at 45°, boxes square, and moves straight. `⌘` flips the magnet while a point is being moved, and with the eraser it removes only part of a stroke. `⌘C` / `⌘V` also work across symbols. Arrow keys nudge, ten times as far with `Shift`; left and right step the replay instead while one is running. The Objects tab beside the watchlist lists everything on the chart.
 
 All of this lives in `lib/interaction.ts`. The engine only converts between pixels, times and prices for it.
 

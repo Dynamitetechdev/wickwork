@@ -9,6 +9,7 @@ import type { Env, XY } from './drawings.ts';
 import { fetchBars, followBars } from './feed.ts';
 import { INDICATORS, atr, compute, type Indicator, type Series } from './indicators.ts';
 import { DrawingController } from './interaction.ts';
+import { modKey } from './keys.ts';
 import { detect, type Smc } from './smc.ts';
 import { paintSmc } from './smcPaint.ts';
 import { freshPaper, useSession, useSettings, type Paper, type Pointer } from './store.ts';
@@ -43,6 +44,11 @@ export class ChartEngine {
   private loadingOlder: Promise<number> | null = null;
   private noMore = false;
   private source: Source = 'binance';
+  private scale = { log: false, percent: false, invert: false };
+  /** First bar in view that percentages are counted from. */
+  private base = -1;
+  private bigPane: number | null = null;
+  private smallPanes = new Set<number>();
   private pendingSpan: number | null = null;
   private staged = 0;
   private themeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -78,6 +84,7 @@ export class ChartEngine {
     });
     this.chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
       this.movedAt = performance.now();
+      if (this.scale.percent) this.rebase();
       if (r && r.from < 600 && this.all.length && this.all.length < MAX_BARS) void this.loadOlder();
     });
     const on = <K extends keyof HTMLElementEventMap>(k: K, f: (e: HTMLElementEventMap[K]) => void, target: HTMLElement | Window = el) => {
@@ -93,7 +100,10 @@ export class ChartEngine {
     on('mousedown', block); on('touchstart', block); on('touchmove', block);
     // Browsers follow a touch with a mouse click at the same spot, which would hit whatever sheet or menu has just opened there.
     on('touchend', (e) => { if (e.cancelable && !(e.target as Element).closest('a')) e.preventDefault(); });
-    on('dblclick', draw.doubleClick); on('contextmenu', draw.menu); on('pointerleave', draw.leave);
+    on('dblclick', (e) => { if (!draw.doubleClick(e)) this.sizePane(e); });
+    // Browsers on a Mac already turn Shift and the wheel into a sideways scroll. Others leave it to the page.
+    on('wheel', (e) => { if (e.shiftKey && !e.deltaX && e.deltaY) { e.preventDefault(); e.stopPropagation(); this.scroll(e.deltaY / (this.chart.timeScale().options().barSpacing || 6)); } });
+    on('contextmenu', draw.menu); on('pointerleave', draw.leave);
   }
 
   destroy() {
@@ -122,8 +132,7 @@ export class ChartEngine {
       if (!bars.length) throw new Error('No prices for this timeframe');
       this.symbol = symbol; this.tf = tf; this.all = bars; this.loadingOlder = null;
       this.noMore = !more; this.source = source;
-      const digits = getSymbol(symbol).digits;
-      this.main.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove: 10 ** -digits } });
+      this.formatPrices();
       this.chart.timeScale().applyOptions({ timeVisible: TF_SECONDS[tf] < 86400 });
       this.shown = bars.length;
       if (keep) {
@@ -295,17 +304,34 @@ export class ChartEngine {
     this.buildMain();
     this.chart.removeSeries(old as ISeriesApi<SeriesType>);
     this.lines.clear();
-    if (this.symbol) {
-      const digits = getSymbol(this.symbol).digits;
-      this.main.applyOptions({ priceFormat: { type: 'price', precision: digits, minMove: 10 ** -digits } });
-    }
+    if (this.symbol) this.formatPrices();
     this.main.setData(this.all.slice(0, this.shown).map((b) => this.point(b)));
     this.syncLevels(); this.syncMarkers();
   }
 
-  setLog(log: boolean) { this.chart.priceScale('right').applyOptions({ mode: log ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal }); }
+  setScale(log: boolean, percent: boolean, invert: boolean) {
+    this.scale = { log, percent, invert };
+    this.chart.priceScale('right').applyOptions({ mode: log ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal, invertScale: invert });
+    if (this.symbol) this.formatPrices();
+    this.requestPaint();
+  }
+  /**
+   * Percentages only change what the axis says. The library's own percentage mode would count
+   * each moving average from its own first value and pull it away from the candles.
+   */
+  private formatPrices() {
+    const digits = getSymbol(this.symbol).digits, minMove = 10 ** -digits;
+    this.base = this.firstInView();
+    const from = this.all[this.base]?.close;
+    this.main.applyOptions({ priceFormat: this.scale.percent && from
+      ? { type: 'custom', minMove, formatter: (p: number) => { const v = (p / from - 1) * 100; return `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(2)}%`; } }
+      : { type: 'price', precision: digits, minMove } });
+  }
+  private firstInView() { const r = this.chart.timeScale().getVisibleLogicalRange(); return r ? Math.max(0, Math.min(this.shown - 1, Math.ceil(r.from))) : 0; }
+  private rebase() { if (this.all.length && this.firstInView() !== this.base) this.formatPrices(); }
 
   setIndicators(list: Indicator[]) {
+    const panes = this.chart.panes().length;
     this.cancelStaged();
     this.plots.forEach((p) => p.series.forEach((s) => this.chart.removeSeries(s)));
     this.plots = [];
@@ -330,9 +356,29 @@ export class ChartEngine {
       }
       this.plots.push({ ind, series, data: [] });
     }
-    this.chart.panes().forEach((p, i) => p.setStretchFactor(i ? 1 : 4));
+    if (this.chart.panes().length !== panes) { this.bigPane = null; this.smallPanes.clear(); }
+    this.layPanes();
     this.renderPlots();
     this.emitLegend(null);
+  }
+
+  /** Double-click gives a pane the whole height, and with Command it folds the pane away. The same again puts it back. */
+  private sizePane(e: MouseEvent) {
+    const box = this.el.getBoundingClientRect(), panes = this.chart.panes(), y = e.clientY - box.top;
+    if (panes.length < 2 || e.clientX - box.left >= this.chart.timeScale().width()) return;
+    let end = 0;
+    const i = panes.findIndex((p) => y < (end += p.getHeight() + 1));
+    if (i < 0) return;
+    if (modKey(e)) { this.bigPane = null; if (!this.smallPanes.delete(i) && this.smallPanes.size < panes.length - 1) this.smallPanes.add(i); }
+    else { this.smallPanes.clear(); this.bigPane = this.bigPane === i ? null : i; }
+    this.layPanes();
+  }
+  private layPanes() {
+    const panes = this.chart.panes(), room = panes.reduce((a, p) => a + p.getHeight(), 0) || 1;
+    const folded = (i: number) => (this.bigPane === null ? this.smallPanes.has(i) : this.bigPane !== i), open = panes.reduce((a, _, i) => a + (folded(i) ? 0 : i ? 1 : 4), 0);
+    // A folded pane keeps a strip to double-click.
+    const strip = (30 * open) / Math.max(60, room - 30 * panes.filter((_, i) => folded(i)).length);
+    panes.forEach((p, i) => p.setStretchFactor(folded(i) ? strip : i ? 1 : 4));
   }
 
   private plotPoint(p: Plot, k: number, i: number): any {
@@ -401,6 +447,23 @@ export class ChartEngine {
     const width = this.el.clientWidth, n = Math.round(Math.max(50, Math.min(180, width / 8)));
     this.chart.priceScale('right').applyOptions({ autoScale: true });
     this.chart.timeScale().setVisibleLogicalRange({ from: this.shown - n, to: this.shown + 8 });
+  }
+
+  scroll(bars: number) {
+    const s = this.chart.timeScale(), r = s.getVisibleLogicalRange();
+    if (!r) return;
+    // Keeps a few candles in sight at either end.
+    const by = Math.max(3 - r.to, Math.min(this.shown - 3 - r.from, bars));
+    s.setVisibleLogicalRange({ from: r.from + by, to: r.to + by });
+  }
+  /** Moves by a share of what is on screen. */
+  page(share: number) { const r = this.chart.timeScale().getVisibleLogicalRange(); if (r) this.scroll((r.to - r.from) * share); }
+  zoom(by: number) {
+    const s = this.chart.timeScale(), r = s.getVisibleLogicalRange();
+    if (!r) return;
+    const wide = Math.max(8, Math.min(this.el.clientWidth / 0.4, (r.to - r.from) * by));
+    // The right edge holds still, so the latest candle stays where it is.
+    s.setVisibleLogicalRange({ from: r.to - wide, to: r.to });
   }
 
   /** A tap shows one bar's prices, and the next tap goes back to the latest. */
@@ -474,6 +537,18 @@ export class ChartEngine {
     const i = lowerBound(this.all, time), r = this.chart.timeScale().getVisibleLogicalRange();
     const half = r ? (r.to - r.from) / 2 : 60;
     this.chart.timeScale().setVisibleLogicalRange({ from: i - half, to: i + half });
+  }
+
+  /** Loads history back to a date and puts it mid-chart. During replay it goes no further than the candles reached. */
+  async goToDate(time: number) {
+    const token = this.token;
+    if (!this.all.length) return;
+    ses.getState().set({ notice: 'Loading history…' });
+    await this.reach(time);
+    if (token !== this.token) return;
+    const first = this.all[0].time, last = this.all[this.shown - 1].time;
+    ses.getState().set({ notice: first > time ? `The earliest ${this.tf} bar available is ${new Date(first * 1000).toISOString().slice(0, 10)}.` : '' });
+    this.goTo(Math.min(last, time));
   }
 
   // ---------- replay ----------
@@ -602,6 +677,8 @@ export class ChartEngine {
     const a = s.logicalToCoordinate(f as any) ?? 0;
     return i === f ? a : a + ((s.logicalToCoordinate((f + 1) as any) ?? 0) - a) * (i - f);
   }
+  /** The middle of the candle nearest to x. */
+  snapX(x: number) { const s = this.chart.timeScale(), i = s.coordinateToLogical(x); return i === null ? x : s.logicalToCoordinate(i) ?? x; }
   xy(d: Drawing): XY[] | null {
     if (!this.all.length) return null;
     const q = d.pts.map((p) => ({ x: this.xOf(p.t), y: this.main.priceToCoordinate(p.p) as number }));

@@ -1,3 +1,6 @@
+import type { Indicator } from './indicators.ts';
+import type { SmcOptions } from './smc.ts';
+
 export type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1D', '1W'] as const;
@@ -33,6 +36,9 @@ export type Drawing = Style & { id: string; tool: ToolId; pts: Point[]; locked?:
   candles?: [number, number, number, number][];
 };
 export type Template = { id: string; family: string; name: string; style: Style };
+
+/** A saved chart setup. Drawings belong to their symbol and are not part of it. */
+export type Layout = { name: string; symbol: string; tf: Timeframe; style: ChartStyle; log: boolean; percent: boolean; invert: boolean; indicators: Indicator[]; smc: SmcOptions };
 
 export type Alert = {
   id: string; symbol: string; price: number; when: 'above' | 'below' | 'cross';

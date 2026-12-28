@@ -4,12 +4,14 @@ import { after, before, test } from 'node:test';
 import { capitalBars, capitalQuotes, hasCapital, toBars } from '../lib/capital.ts';
 
 // A stand-in that follows Capital.com's documented replies: hourly candles on weekdays, nothing at weekends.
-let logins = 0, valid = '';
+let logins = 0, valid = '', busy = 0, busyLogin = 0;
 const calls: string[] = [];
 const row = (t: number) => ({ snapshotTimeUTC: new Date(t * 1000).toISOString().slice(0, 19), openPrice: { bid: 100, ask: 102 }, highPrice: { bid: 110, ask: 112 }, lowPrice: { bid: 90, ask: 92 }, closePrice: { bid: 105, ask: 107 }, lastTradedVolume: 5 });
 const STEP: Record<string, number> = { MINUTE: 60, HOUR: 3600 };
 const server = createServer((req, res) => {
   const u = new URL(req.url!, 'http://x'), send = (code: number, body: object, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
+  if (busy) { busy--; return send(429, { errorCode: 'error.too-many.requests' }); }
+  if (u.pathname === '/api/v1/session' && busyLogin) { busyLogin--; return send(429, { errorCode: 'error.too-many.requests' }); }
   if (u.pathname === '/api/v1/session') { valid = `cst${++logins}`; return send(200, {}, { CST: valid, 'X-SECURITY-TOKEN': 'x' }); }
   if (req.headers.cst !== valid) return send(401, { errorCode: 'error.invalid.session.token' });
   calls.push(req.url!);
@@ -38,6 +40,14 @@ test('parallel requests share one sign-in, and an ended session signs in again',
   assert.equal(logins, n + 1);
   await Promise.all([capitalBars('US30', '1h', t, false), capitalBars('US30', '2h', t, false)]);
   assert.equal(logins, n + 1);
+});
+test('a busy reply waits and tries again, for sign-in and for prices', async () => {
+  const n = logins, t = Date.UTC(2026, 11, 9) / 1000;
+  valid = 'gone'; busy = 1;
+  assert.ok((await capitalBars('US30', '1h', t, false)).length);
+  valid = 'gone'; busyLogin = 1;
+  assert.ok((await capitalBars('US30', '1h', t, false)).length);
+  assert.equal(logins, n + 2);
 });
 test('quotes give the last price and the previous close', async () => {
   assert.ok(hasCapital());

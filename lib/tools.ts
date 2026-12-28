@@ -6,7 +6,7 @@ export type Tool = {
   /** Points to place. Infinity keeps adding until finished; 0 is freehand. */
   clicks: number;
   /** Tools of one family share templates. Null means no style to save. */
-  family: string | null; key?: string; color?: string;
+  family: string | null; key?: string; /** TradingView's shortcut, written as in `lib/keys.ts`. */ combo?: string; color?: string;
   /** `line` and `box` can carry a label; `own` is made of its text. */
   label?: 'line' | 'box' | 'own';
   /** Filled, so it gives way to lines under the pointer. */
@@ -22,13 +22,13 @@ const note = (name: string, clicks: number, more: Partial<Tool> = {}): Tool => (
 const gauge = (name: string, clicks: number, more: Partial<Tool> = {}): Tool => ({ name, group: 'measure', clicks, family: null, area: true, ...more });
 
 export const TOOLS: Record<ToolId, Tool> = {
-  trend: line('Trend line', 2, { key: 't', extend: 'both' }), arrow: line('Arrow', 2, { key: 'a' }), ray: line('Ray', 2, { key: 'r' }), extended: line('Extended line', 2),
-  hline: line('Horizontal line', 1, { key: 'h' }), hray: line('Horizontal ray', 1), hseg: line('Horizontal segment', 2, { extend: 'both' }),
-  vline: line('Vertical line', 1, { key: 'v' }), cross: line('Cross line', 1, { label: undefined }), info: line('Info line', 2), angle: line('Trend angle', 2),
+  trend: line('Trend line', 2, { key: 't', combo: 'Alt+T', extend: 'both' }), arrow: line('Arrow', 2, { key: 'a' }), ray: line('Ray', 2, { key: 'r' }), extended: line('Extended line', 2),
+  hline: line('Horizontal line', 1, { key: 'h', combo: 'Alt+H' }), hray: line('Horizontal ray', 1), hseg: line('Horizontal segment', 2, { extend: 'both' }),
+  vline: line('Vertical line', 1, { key: 'v', combo: 'Alt+V' }), cross: line('Cross line', 1, { combo: 'Alt+C', label: undefined }), info: line('Info line', 2), angle: line('Trend angle', 2),
   channel: channel('Parallel channel', 3, { key: 'c' }), regression: channel('Regression trend', 2), flat: channel('Flat top/bottom', 3), disjoint: channel('Disjoint channel', 4, { extend: undefined }),
   pitchfork: channel('Pitchfork', 3, { extend: undefined }), schiff: channel('Schiff pitchfork', 3, { extend: undefined }),
   schiff2: channel('Modified Schiff pitchfork', 3, { extend: undefined }), inside: channel('Inside pitchfork', 3, { extend: undefined }),
-  fib: fib('fib', 'Fib retracement', 2, FIB, { key: 'f', extend: 'both' }),
+  fib: fib('fib', 'Fib retracement', 2, FIB, { key: 'f', combo: 'Alt+F', extend: 'both' }),
   fibext: fib('fibext', 'Trend-based fib extension', 3, [0, 0.382, 0.618, 1, 1.272, 1.618, 2, 2.618], { extend: 'both' }),
   fibchannel: fib('fibchannel', 'Fib channel', 3, [0, 0.382, 0.5, 0.618, 1, 1.618], { extend: 'both' }),
   fibtime: fib('fibtime', 'Fib time zone', 2, [0, 1, 2, 3, 5, 8, 13, 21, 34, 55]), fibfan: fib('fibfan', 'Fib speed resistance fan', 2, [0.25, 0.382, 0.5, 0.618, 0.75, 1]),
@@ -37,7 +37,7 @@ export const TOOLS: Record<ToolId, Tool> = {
   pitchfan: fib('pitchfan', 'Pitchfan', 3, [0, 0.25, 0.382, 0.5, 0.618, 0.75, 1]),
   premium: fib('premium', 'Premium and discount', 2, [0, 0.5, 1], { group: 'smc', extend: 'right' }),
   path: shape('Path', Infinity, { key: 'p', area: false, color: undefined, family: 'path' }), polyline: shape('Polyline', Infinity, { area: false }), brush: shape('Brush', 0, { key: 'd', family: 'brush', label: undefined, area: false, color: undefined }),
-  rect: shape('Rectangle', 2, { key: 'b', family: 'rect', extend: 'right', color: undefined }), rotrect: shape('Rotated rectangle', 3), circle: shape('Circle', 2), ellipse: shape('Ellipse', 2), triangle: shape('Triangle', 3),
+  rect: shape('Rectangle', 2, { key: 'b', combo: 'Alt+Shift+R', family: 'rect', extend: 'right', color: undefined }), rotrect: shape('Rotated rectangle', 3), circle: shape('Circle', 2), ellipse: shape('Ellipse', 2), triangle: shape('Triangle', 3),
   arc: shape('Arc', 3, { area: false }), curve: shape('Curve', 3, { area: false }), curve2: shape('Double curve', 4, { area: false }),
   text: note('Text', 1, { key: 'n' }), note: note('Note', 1), comment: note('Comment', 1, { color: BLUE }), callout: note('Callout', 2, { color: BLUE }), pricenote: note('Price note', 2, { color: BLUE }),
   signpost: note('Signpost', 1, { color: BLUE }), flag: note('Flag mark', 1, { color: RED }), up: note('Arrow up', 1, { color: GREEN }), down: note('Arrow down', 1, { color: RED }),

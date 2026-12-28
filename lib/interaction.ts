@@ -1,7 +1,8 @@
 import { canAlert } from './alerts.ts';
-import { dragHandle, handleCursor, handles, hitBody, paint, reverse, tidy, touches, type Env, type XY } from './drawings.ts';
+import { dragHandle, erase, guide, handleCursor, handles, hitBody, paint, reverse, straighten, tidy, touches, type Env, type XY } from './drawings.ts';
 import type { ChartEngine } from './engine.ts';
 import { atr } from './indicators.ts';
+import { MAC, modKey } from './keys.ts';
 import { uid, useSession, useSettings } from './store.ts';
 import { applyStyle, familyOf } from './styles.ts';
 import { getSymbol } from './symbols.ts';
@@ -15,14 +16,15 @@ type Drag =
   | { kind: 'create'; d: Drawing; from: XY; moved: boolean; first: boolean }
   | { kind: 'brush'; d: Drawing }
   | { kind: 'place'; d: Drawing }
-  | { kind: 'erase' }
+  /** `cut` is set once part of a stroke has gone, so one sweep undoes in one step. */
+  | { kind: 'erase'; cut?: boolean }
   /** Pressed, with nothing to drag. */
   | { kind: 'held' }
   /** A finger moving the crosshair to where the next point should go. */
   | { kind: 'aim'; from: XY; base: XY | null; moved: boolean }
   | { kind: 'box'; from: XY; to: XY; keep: string[] }
   | { kind: 'reshape'; d: Drawing; handle: number; from: XY; off: XY; moved: boolean }
-  | { kind: 'move'; items: Moving[]; from: XY; moved: boolean; hit: Drawing }
+  | { kind: 'move'; items: Moving[]; from: XY; moved: boolean; hit: Drawing; /** What was selected before the press. */ was: string[]; /** Dragging leaves the originals behind. */ clone: boolean; shift: boolean }
   | { kind: 'level'; id: string; price: number };
 
 const ses = useSession, cfg = useSettings;
@@ -49,6 +51,9 @@ export class DrawingController {
   private aimed = false;
   /** A press that has not moved yet, so it may turn out to be a tap. */
   private tap: { p: XY; hit: Drawing | null; at: number } | null = null;
+  /** Shift and Command (Control on Windows) as of the last pointer event. */
+  private shift = false;
+  private mod = false;
   private lastTap: { p: XY; at: number } | null = null;
 
   constructor(private e: ChartEngine) {}
@@ -163,7 +168,7 @@ export class DrawingController {
   private styleFor(tool: ToolId): Style {
     const { templates, using } = cfg.getState(), preset = PRESETS.find((p) => p.id === ses.getState().preset);
     if (preset?.tool === tool) return preset.style;
-    return { color: TOOLS[tool].color ?? DRAW_COLORS[0], width: TOOLS[tool].group === 'fib' ? 1 : 2, ...templates.find((t) => t.id === using[tool] && t.family === familyOf(tool))?.style };
+    return { color: TOOLS[tool].color ?? DRAW_COLORS[0], width: 1, ...templates.find((t) => t.id === using[tool] && t.family === familyOf(tool))?.style };
   }
   /** Places a retracement or extension on the biggest swing in view. */
   autoFib(kind: 'fib' | 'fibext') {
@@ -245,8 +250,11 @@ export class DrawingController {
   down = (ev: PointerEvent) => {
     clearTimeout(this.press);
     // Control-click is a right-click on a Mac.
-    if (ev.button !== 0 || ev.ctrlKey || !this.e.ready()) return;
-    const { tool, replay, pointer, selected } = ses.getState();
+    if (ev.button !== 0 || (MAC && ev.ctrlKey) || !this.e.ready()) return;
+    const { replay, pointer, selected } = ses.getState();
+    // A Shift-click measurement is in progress without its tool being chosen.
+    const tool = ses.getState().tool ?? this.draft?.tool;
+    this.shift = ev.shiftKey; this.mod = modKey(ev);
     this.touch = ev.pointerType === 'touch';
     // A second finger pinches the chart. A drawing in progress waits for it.
     if (!ev.isPrimary) { this.tap = null; if (tool && tool !== 'brush') this.drag = null; else this.cancel(); return; }
@@ -258,7 +266,7 @@ export class DrawingController {
     if (tool) { if (this.touch && tool !== 'brush') this.drag = { kind: 'aim', from: p, base: this.aim, moved: false }; else this.begin(tool, p); return; }
 
     const hit = this.pick(p);
-    if (pointer === 'eraser') { this.drag = { kind: 'erase' }; if (hit && !this.locked(hit.d)) this.remove([hit.d.id]); return; }
+    if (pointer === 'eraser') { this.drag = { kind: 'erase' }; this.rub(p); return; }
     if (this.touch) {
       this.tap = { p, hit: hit?.d ?? null, at: ev.timeStamp };
       this.e.holdCrosshair(!hit);
@@ -266,11 +274,12 @@ export class DrawingController {
       // Dragging across something that is not selected pans the chart, so a big zone never gets moved by accident.
       if (hit && (!selected.includes(hit.d.id) || ses.getState().multi)) return;
     }
-    if (ev.shiftKey || ev.metaKey) {
-      if (!hit) { if (ev.shiftKey) this.drag = { kind: 'box', from: p, to: p, keep: selected }; return; }
-      const mates = this.mates(hit.d);
-      this.select(selected.includes(hit.d.id) ? selected.filter((id) => !mates.includes(id)) : [...selected, ...mates]);
-      this.drag = { kind: 'held' };
+    if (!hit && this.shift) { this.select([]); this.begin('measure', p); return; }
+    if (!hit && this.mod) { this.drag = { kind: 'box', from: p, to: p, keep: selected }; return; }
+    // On a point of the selected drawing Command flips the magnet. Anywhere else on a drawing it clones, or selects when nothing is dragged.
+    if (hit && this.mod && !(hit.handle >= 0 && selected.includes(hit.d.id))) {
+      const ids = selected.includes(hit.d.id) ? selected : this.mates(hit.d);
+      this.drag = { kind: 'move', from: p, moved: false, hit: hit.d, was: selected, clone: true, shift: this.shift, items: this.moving(this.fresh(this.list().filter((d) => ids.includes(d.id)))) };
       return;
     }
     if (hit) {
@@ -279,8 +288,7 @@ export class DrawingController {
       // A locked drawing can be selected, but the press still reaches the chart so it pans.
       if (this.locked(hit.d)) return;
       this.drag = reshape ? { kind: 'reshape', d: hit.d, handle: hit.handle, from: p, off: this.offset(hit, p), moved: false } : {
-        kind: 'move', from: p, moved: false, hit: hit.d,
-        items: this.picked().filter((d) => !this.locked(d)).flatMap((d) => { const q = this.e.xy(d); return q ? [{ d, idx: d.pts.map((a) => this.e.indexOf(a.t)), ys: q.map((a) => a.y) }] : []; }),
+        kind: 'move', from: p, moved: false, hit: hit.d, was: selected, clone: false, shift: this.shift, items: this.moving(this.picked().filter((d) => !this.locked(d))),
       };
       return;
     }
@@ -288,6 +296,31 @@ export class DrawingController {
     if (level) { this.drag = { kind: 'level', id: level.id, price: level.price }; return; }
     if (!this.touch) this.select([]);
   };
+  private moving(list: Drawing[]): Moving[] { return list.flatMap((d) => { const q = this.e.xy(d); return q ? [{ d, idx: d.pts.map((a) => this.e.indexOf(a.t)), ys: q.map((a) => a.y) }] : []; }); }
+  /** Rubs out what is under the eraser. With Command held, a brush stroke or path only loses the part it touches. */
+  private rub(p: XY) {
+    const g = this.drag;
+    if (this.mod && g?.kind === 'erase') {
+      for (const d of this.visible()) {
+        const q = (d.tool === 'brush' || ((d.tool === 'path' || d.tool === 'polyline') && !d.closed)) && !this.locked(d) && this.e.xy(d), left = q && erase(q, p, 8);
+        if (!left) continue;
+        this.save(this.list().flatMap((x) => (x.id !== d.id ? [x] : left.map((run, i) => ({ ...x, id: i ? uid() : x.id, pts: run.map((k) => x.pts[k]) })))), !g.cut);
+        g.cut = true; this.select([]);
+        return;
+      }
+      if (g.cut) return;
+    }
+    const hit = this.pick(p);
+    if (hit && !this.locked(hit.d)) this.remove([hit.d.id]);
+  }
+  /** Where a pointer puts point `k` of a drawing, with Shift and Command taken into account. */
+  private spot(d: Drawing | null, k: number, p: XY): Point | null {
+    const at = this.e.pointAt(p, cfg.getState().magnet !== this.mod), g = this.shift && d ? guide(d, k) : null, a = g && this.e.xy({ ...d!, pts: [g.from] })?.[0];
+    if (!g || !a) return at;
+    const to = straighten(a, p, g.even, (x) => this.e.snapX(x)), free = this.e.pointAt(to, false);
+    // Level and upright lines take the exact price or time of the other end.
+    return free && { t: to.x === a.x ? g.from.t : free.t, p: to.y === a.y ? g.from.p : free.p };
+  }
   /** A finger rarely lands on the exact centre of a handle, so the gap is kept and nothing jumps. */
   private offset(hit: { d: Drawing; handle: number }, p: XY): XY {
     const q = this.touch && this.e.xy(hit.d), a = q && handles(hit.d, q, this.e.size().w)[hit.handle];
@@ -325,7 +358,7 @@ export class DrawingController {
   }
 
   private begin(tool: ToolId, p: XY) {
-    const at = this.e.pointAt(p);
+    const at = this.spot(this.draft, this.draft ? this.draft.pts.length - 1 : 0, p);
     if (!at) return;
     if (this.draft) {
       const start = this.e.xy(this.draft)?.[0];
@@ -355,7 +388,7 @@ export class DrawingController {
   move = (ev: PointerEvent) => {
     const p = this.e.local(ev), g = this.drag, touch = ev.pointerType === 'touch';
     if (touch && !ev.isPrimary) return;
-    this.pointer = p;
+    this.pointer = p; this.shift = ev.shiftKey; this.mod = modKey(ev);
     if (!this.e.ready()) return;
     if (this.tap && (!p || far(this.tap.p, p) > TOUCH_SLOP)) { this.tap = null; clearTimeout(this.press); }
     if (!g) {
@@ -377,7 +410,7 @@ export class DrawingController {
       this.tell(); this.e.repaint();
       return;
     }
-    if (g.kind === 'erase') { const hit = this.pick(p); if (hit && !this.locked(hit.d)) this.remove([hit.d.id]); return; }
+    if (g.kind === 'erase') return this.rub(p);
     if (g.kind === 'level') { const price = this.e.priceAt(p.y); if (price !== null) { g.price = price; this.e.previewLevel(g.id, price); } return; }
     if (g.kind === 'brush') { const at = this.e.pointAt(p, false); if (at) { g.d.pts.push(at); this.e.repaint(); } return; }
     if (g.kind === 'box') {
@@ -389,11 +422,13 @@ export class DrawingController {
     if (far(p, g.from) > (touch ? TOUCH_SLOP : SLOP)) g.moved = true;
     if (!g.moved) return;
     if (g.kind === 'move') {
-      const bars = this.e.barAt(p.x) - this.e.barAt(g.from.x), dy = p.y - g.from.y;
+      // With Shift it goes straight across or straight up, whichever is further.
+      const flat = this.shift && Math.abs(p.x - g.from.x) >= Math.abs(p.y - g.from.y), upright = this.shift && !flat;
+      const bars = upright ? 0 : this.e.barAt(p.x) - this.e.barAt(g.from.x), dy = flat ? 0 : p.y - g.from.y;
       for (const m of g.items) m.d = { ...m.d, pts: m.idx.map((i, k) => ({ t: this.e.timeOf(Math.round(i) + bars), p: this.e.priceAt(m.ys[k] + dy) ?? m.d.pts[k].p })) };
       return this.e.repaint();
     }
-    const at = this.e.pointAt(g.kind === 'reshape' ? { x: p.x + g.off.x, y: p.y + g.off.y } : p);
+    const at = g.kind === 'reshape' ? this.spot(g.d, g.handle, { x: p.x + g.off.x, y: p.y + g.off.y }) : this.spot(g.d, g.d.pts.length - 1, p);
     if (!at) return;
     if (g.kind === 'create') this.draft = g.d = tidy({ ...g.d, pts: [...g.d.pts.slice(0, -1), at] }, 0);
     else {
@@ -406,7 +441,7 @@ export class DrawingController {
 
   /** The unplaced point of a drawing in progress goes along. */
   private follow(p: XY) {
-    const at = this.e.pointAt(p);
+    const at = this.draft && this.spot(this.draft, this.draft.pts.length - 1, p);
     if (at && this.draft) this.draft = tidy({ ...this.draft, pts: [...this.draft.pts.slice(0, -1), at] }, 0);
     this.e.repaint();
   }
@@ -448,7 +483,14 @@ export class DrawingController {
       else this.draft = { ...g.d, pts: [...g.d.pts, g.d.pts.at(-1)!] };
     } else if (g.kind === 'reshape' && g.moved) this.edit([g.d.id], { pts: g.d.pts });
     else if (g.kind === 'move') {
-      if (g.moved) { const to = new Map(g.items.map((m) => [m.d.id, m.d.pts])); this.change([...to.keys()], (d) => ({ ...d, pts: to.get(d.id)! })); }
+      if (g.clone) {
+        const mates = this.mates(g.hit);
+        if (g.moved) this.put(g.items.map((m) => m.d));
+        else this.select(g.was.includes(g.hit.id) ? g.was.filter((id) => !mates.includes(id)) : [...g.was, ...mates]);
+      }
+      else if (g.moved) { const to = new Map(g.items.map((m) => [m.d.id, m.d.pts])); this.change([...to.keys()], (d) => ({ ...d, pts: to.get(d.id)! })); }
+      // Shift-click on a drawing measures from there, the same as on empty chart.
+      else if (g.shift) { this.select(g.was); this.begin('measure', g.from); this.drag = null; }
       // A plain click inside a larger selection narrows it to what was clicked.
       else this.select(this.mates(g.hit));
     }
@@ -457,12 +499,13 @@ export class DrawingController {
 
   leave = () => { this.pointer = null; this.e.repaint(); };
 
-  doubleClick = (ev: MouseEvent) => {
+  /** Returns true when the double-click was for a drawing. */
+  doubleClick = (ev: MouseEvent): boolean => {
     // Fingers have their own double-tap, because phones do not all report one.
-    if (this.touch) return;
-    if (this.finishPath()) return;
-    const p = this.e.local(ev), { tool, pointer, replay } = ses.getState(), hit = p && !tool && pointer !== 'eraser' && replay !== 'pick' && !ev.shiftKey && this.pick(p);
+    if (this.touch || this.finishPath()) return true;
+    const p = this.e.local(ev), { tool, pointer, replay } = ses.getState(), hit = p && !tool && pointer !== 'eraser' && replay !== 'pick' && !ev.shiftKey && !modKey(ev) && this.pick(p);
     if (hit) this.open(hit.d);
+    return !!hit || !!tool || !!this.draft || pointer === 'eraser' || replay === 'pick' || ev.shiftKey || !!(p && this.pick(p));
   };
   /** Text opens for typing, everything else opens its settings. */
   open(d: Drawing) {
@@ -491,9 +534,9 @@ export class DrawingController {
 
   paint(ctx: CanvasRenderingContext2D, env: Env) {
     const g = this.drag, sel = ses.getState().selected, moving = new Map<string, Drawing>();
-    if (g?.kind === 'move') for (const m of g.items) moving.set(m.d.id, m.d); else if (g?.kind === 'reshape') moving.set(g.d.id, g.d);
+    if (g?.kind === 'move' && !g.clone) for (const m of g.items) moving.set(m.d.id, m.d); else if (g?.kind === 'reshape') moving.set(g.d.id, g.d);
     const list = this.visible().map((d) => moving.get(d.id) ?? d), box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
-    for (const d of [...list, this.draft, this.measure]) {
+    for (const d of [...list, ...(g?.kind === 'move' && g.clone && g.moved ? g.items.map((m) => m.d) : []), this.draft, this.measure]) {
       const q = d && this.e.xy(d);
       if (!d || !q) continue;
       const on = sel.includes(d.id);

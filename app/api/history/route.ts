@@ -40,12 +40,8 @@ type Answer = { bars: Bar[]; source: Source; /** Whether asking for older bars c
 /** `only` keeps a chart on the source it started with, since two sources never quite agree on price. */
 async function load(s: SymbolInfo, tf: Timeframe, before: number | null, tail: boolean, only: string | null): Promise<Answer> {
   if (s.source === 'binance') { const bars = await binance(s.ticker, tf, before, tail ? 3 : 1000); return { bars, source: 'binance', more: bars.length >= 1000 }; }
-  if (only !== 'yahoo' && hasCapital()) {
-    try {
-      const bars = await capitalBars(s.epic!, tf, before, tail);
-      if (bars.length || only) return { bars, source: 'capital', more: bars.length > 0 };
-    } catch (e) { if (only) throw e; console.warn(`${s.id}: ${e instanceof Error ? e.message : e}. Using Yahoo.`); }
-  }
+  // Once Capital.com is set up it is the only source. An error with a retry beats a chart that quietly changes to other prices.
+  if (only !== 'yahoo' && hasCapital()) { const bars = await capitalBars(s.epic!, tf, before, tail); return { bars, source: 'capital', more: bars.length > 0 }; }
   if (only === 'capital') throw new Error('Capital.com is not set up');
   return { bars: before ? [] : await yahoo(s.ticker, tf, tail), source: 'yahoo', more: false };
 }

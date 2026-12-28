@@ -9,14 +9,16 @@ import Objects from './Objects';
 
 /** Each row listens to its own symbol, so a tick re-renders one row and nothing else. */
 const Row = memo(function Row({ id, active }: { id: string; active: boolean }) {
-  const q = useQuote(id), s = getSymbol(id), price = useRef<HTMLSpanElement>(null);
+  const q = useQuote(id), s = getSymbol(id), price = useRef<HTMLSpanElement>(null), row = useRef<HTMLLIElement>(null);
+  // Stepping through the list from the keyboard keeps the open symbol in sight.
+  useEffect(() => { if (active) row.current?.scrollIntoView({ block: 'nearest' }); }, [active]);
   const change = q ? q.last - q.prev : 0, tone = change >= 0 ? 'up' : 'down';
   useEffect(() => {
     if (!q?.dir) return;
     price.current?.animate([{ color: q.dir > 0 ? 'var(--up)' : 'var(--down)' }, { color: 'var(--text)' }], { duration: 700, easing: 'ease-out' });
   }, [q]);
   return (
-    <li className={active ? 'row active' : 'row'}>
+    <li ref={row} className={active ? 'row active' : 'row'}>
       <button className="row-main" onClick={() => useSettings.getState().set({ symbol: id })} title={s.name}>
         <b>{id}</b>
         <span className="num" ref={price}>{q ? fmt(q.last, s.digits) : '–'}</span>

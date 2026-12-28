@@ -6,10 +6,11 @@ import { onAnyTick, startQuotes } from '@/lib/feed';
 import { useMobile } from '@/lib/mobile';
 import { notify, prepareNotices } from '@/lib/notify';
 import { INDICATORS } from '@/lib/indicators';
+import { combo, commandFor, show, toolFor } from '@/lib/keys';
 import { useSession, useSettings } from '@/lib/store';
 import { everySeconds, fmt, getSymbol, sourceName, type Source } from '@/lib/symbols';
 import { C, applyTheme, ink } from '@/lib/theme';
-import { TOOLS, TOOL_IDS, nameOf } from '@/lib/tools';
+import { nameOf } from '@/lib/tools';
 import { TIMEFRAMES, type ChartStyle, type Timeframe } from '@/lib/types';
 import Dialogs, { NumberField } from './Dialogs';
 import DrawingBar from './DrawingBar';
@@ -17,6 +18,8 @@ import DrawingMenu from './DrawingMenu';
 import DrawingSettings from './DrawingSettings';
 import Icon from './Icon';
 import Panel from './Panel';
+import QuickDialogs from './QuickDialogs';
+import { run } from './commands';
 import Toolbar, { armTool } from './Toolbar';
 import Watchlist from './Watchlist';
 import { ArmedBar, Dock, FocusExit, Header, Nav, Probe, ReplayBar, SelectBar, Times } from './mobile/ChartTab';
@@ -63,24 +66,23 @@ function watchAlerts(id: string, price: number, source: Source) {
 }
 
 function TopBar({ engine }: { engine: ChartEngine }) {
-  const { symbol, tf, style, log, watchOpen, set } = useSettings(), replay = useSession((s) => s.replay), smc = useSettings((s) => s.smc.on), ses = useSession((s) => s.set);
-  const shoot = () => {
-    const a = document.createElement('a');
-    a.href = engine.screenshot().toDataURL('image/png'); a.download = `${symbol}-${tf}.png`; a.click();
-  };
+  const { symbol, tf, style, log, percent, watchOpen, set } = useSettings(), replay = useSession((s) => s.replay), smc = useSettings((s) => s.smc.on), ses = useSession((s) => s.set);
   return <header className="top">
-    <span className="brand">Wickwork</span>
-    <button className="symbol" onClick={() => ses({ dialog: 'symbol' })} title="Change symbol (/)"><Icon name="search" size={15} /><b>{symbol}</b></button>
+    <span className="brand wide2">Wickwork</span>
+    <button className="symbol" onClick={() => ses({ dialog: 'symbol' })} title="Change symbol"><Icon name="search" size={15} /><b>{symbol}</b></button>
     <div className="seg" role="group" aria-label="Timeframe">{TIMEFRAMES.map((t) => <button key={t} aria-pressed={t === tf} onClick={() => set({ tf: t })}>{t}</button>)}</div>
     <select aria-label="Chart type" value={style} onChange={(e) => set({ style: e.target.value as ChartStyle })}><option value="candles">Candles</option><option value="bars">Bars</option><option value="line">Line</option><option value="area">Area</option></select>
-    <button className="btn" onClick={() => ses({ dialog: 'indicators' })}>Indicators</button>
-    <button className="btn" aria-pressed={smc} onClick={() => ses({ dialog: 'smc' })}>Smart money</button>
+    <button className="btn" title="Indicators (/)" onClick={() => ses({ dialog: 'indicators' })}>Indicators</button>
+    <button className="btn wide3" aria-pressed={smc} onClick={() => ses({ dialog: 'smc' })}>Smart money</button>
     <button className="btn" aria-pressed={replay !== 'off'} onClick={() => (replay === 'off' ? engine.pickReplay() : engine.exitReplay())}>{replay === 'off' ? 'Replay' : 'Exit replay'}</button>
     <span className="gap" />
+    <button className="btn" title="Find any tool, indicator, symbol or command" onClick={() => run('quick', engine)}>Search <kbd className="muted wide1">{show('Mod+K')}</kbd></button>
+    <button className="icon wide1" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onClick={() => run('shortcuts', engine)}>?</button>
     <button className="btn" title="Theme, candle colours, grid" onClick={() => ses({ dialog: 'settings' })}>Settings</button>
-    <button className="btn" aria-pressed={log} onClick={() => set({ log: !log })} title="Logarithmic price scale">Log</button>
-    <button className="icon" title="Reset view" aria-label="Reset view" onClick={() => engine.resetView()}><Icon name="fit" /></button>
-    <button className="icon" title="Save chart image" aria-label="Save chart image" onClick={shoot}><Icon name="camera" /></button>
+    <button className="btn wide2" aria-pressed={log} onClick={() => run('log', engine)} title={`Logarithmic price scale (${show('Alt+L')})`}>Log</button>
+    <button className="btn wide2" aria-pressed={percent} onClick={() => run('percent', engine)} title={`Percentage price scale (${show('Alt+P')})`}>%</button>
+    <button className="icon wide3" title={`Reset view (${show('Alt+R')})`} aria-label="Reset view" onClick={() => engine.resetView()}><Icon name="fit" /></button>
+    <button className="icon wide3" title={`Save chart image (${show('Alt+S')})`} aria-label="Save chart image" onClick={() => run('snapshot', engine)}><Icon name="camera" /></button>
     <button className="icon" aria-pressed={watchOpen} title={`${watchOpen ? 'Hide' : 'Show'} watchlist (W)`} aria-label="Show watchlist" onClick={() => set({ watchOpen: !watchOpen })}><Icon name="side" /></button>
   </header>;
 }
@@ -136,6 +138,7 @@ function Clock() {
 function Ranges({ engine }: { engine: ChartEngine }) {
   return <div className="ranges" role="group" aria-label="Date range">
     {RANGES.map(([name, tf, seconds]) => <button key={name} title={`Show ${name} on ${tf} bars`} onClick={() => engine.span(tf, seconds())}>{name}</button>)}
+    <button title={`Go to a date (${show('Alt+G')})`} onClick={() => run('date', engine)}>Go to…</button>
     <span className="gap" /><Clock />
   </div>;
 }
@@ -168,7 +171,7 @@ function Replay({ engine }: { engine: ChartEngine }) {
 export default function Workspace() {
   const host = useRef<HTMLDivElement>(null), legend = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<ChartEngine | null>(null), mobile = useMobile();
-  const { symbol, tf, style, log, indicators, alerts, theme, up, down, grid, watchWidth, watchOpen, smc, hideAll, lockAll, account, risk } = useSettings();
+  const { symbol, tf, style, log, percent, invert, indicators, alerts, theme, up, down, grid, watchWidth, watchOpen, smc, hideAll, lockAll, account, risk } = useSettings();
   // Set before children paint, so canvas and CSS always agree.
   useMemo(() => applyTheme(theme, up, down), [theme, up, down]);
   const { status, error, live, notice, tool, selected, replay, toasts, pointer, tab, focus, panel, source } = useSession();
@@ -200,7 +203,7 @@ export default function Workspace() {
 
   useEffect(() => { engine?.retheme(grid); }, [engine, theme, up, down, grid]);
   useEffect(() => { engine?.setStyle(style); }, [engine, style]);
-  useEffect(() => { engine?.setLog(log); }, [engine, log]);
+  useEffect(() => { engine?.setScale(log, percent, invert); }, [engine, log, percent, invert]);
   useEffect(() => { engine?.setIndicators(indicators); }, [engine, indicators]);
   useEffect(() => { void engine?.load(symbol, tf); }, [engine, symbol, tf]);
   useEffect(() => { engine?.syncLevels(); }, [engine, alerts]);
@@ -213,28 +216,33 @@ export default function Workspace() {
   useEffect(() => {
     if (!engine) return;
     const key = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement, s = useSession.getState(), { draw } = engine;
-      if (s.dialog || s.menu || el.closest('input, select, textarea, [role=separator]')) return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? draw.redo() : draw.undo(); }
-      const chosen = s.selected.length > 0;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'c' && chosen && !getSelection()?.toString()) { if (draw.copy()) e.preventDefault(); return; }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v' && s.canPaste) { e.preventDefault(); return draw.paste(); }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd' && chosen) { e.preventDefault(); return draw.clone(); }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if ((e.key === 'Escape' || e.key === 'Enter') && draw.finishPath()) e.preventDefault();
-      else if (e.key === 'Backspace' && draw.dropPoint()) e.preventDefault();
-      else if (e.key === 'Escape') { if (draw.cancel() && !s.tool) return; s.set({ tool: null, preset: null, pointer: 'cross', selected: [], multi: false, focus: false }); if (s.replay === 'pick') engine.exitReplay(); }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && chosen) draw.remove(s.selected);
-      else if (e.key === 'Enter' && s.selected.length === 1 && (el === document.body || host.current?.contains(el))) { e.preventDefault(); draw.open(draw.picked()[0]); }
-      // Left and right belong to replay while it runs.
-      else if (chosen && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || (s.replay !== 'on' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')))) { e.preventDefault(); const n = e.shiftKey ? 10 : 1; draw.nudge(e.key === 'ArrowLeft' ? -n : e.key === 'ArrowRight' ? n : 0, e.key === 'ArrowUp' ? -n : e.key === 'ArrowDown' ? n : 0); }
-      else if (e.key === 'w') { const c = useSettings.getState(); c.set({ watchOpen: !c.watchOpen }); }
-      else if (e.key === '/') { e.preventDefault(); s.set({ dialog: 'symbol' }); }
-      else if (s.replay === 'on' && e.key === ' ') { e.preventDefault(); engine.toggle(); }
-      else if (s.replay === 'on' && e.key === 'ArrowRight') { e.preventDefault(); engine.pause(); engine.step(1); }
-      else if (s.replay === 'on' && e.key === 'ArrowLeft') { e.preventDefault(); engine.pause(); engine.step(-1); }
-      else if (e.key === 'e') { draw.cancel(); s.set({ tool: null, preset: null, selected: [], pointer: s.pointer === 'eraser' ? 'cross' : 'eraser' }); }
-      else { const t = TOOL_IDS.find((x) => TOOLS[x].key === e.key); if (t) armTool(engine, t); }
+      const el = e.target as HTMLElement, s = useSession.getState(), { draw } = engine, k = combo(e), cmd = commandFor(k), held = /^(Mod|Alt)\+/.test(k);
+      const act = (f: () => void) => { e.preventDefault(); f(); };
+      // The browser's own search and save-page boxes never belong here.
+      if (k === 'Mod+K' || k === 'Mod+S') e.preventDefault();
+      if (s.dialog || s.menu) return;
+      if (k === 'Mod+K') return run('quick', engine);
+      if (el.closest('input:not([type=checkbox], [type=color]), textarea') || (!held && el.closest('select, [role=separator], .fly, .pop'))) return;
+      const chosen = s.selected.length > 0, replay = s.replay === 'on', bare = k.replace('Shift+', '');
+      if (k === 'Mod+C') { if (chosen && !getSelection()?.toString() && draw.copy()) e.preventDefault(); return; }
+      if (k === 'Mod+V') { if (s.canPaste) act(() => draw.paste()); return; }
+      if (k === 'Mod+D') { if (chosen) act(() => draw.clone()); return; }
+      if ((k === 'Escape' || k === 'Enter') && draw.finishPath()) return e.preventDefault();
+      if (k === 'Backspace' && draw.dropPoint()) return e.preventDefault();
+      if (k === 'Escape') { if (draw.cancel() && !s.tool) return; s.set({ tool: null, preset: null, pointer: 'cross', selected: [], multi: false, focus: false }); if (s.replay === 'pick') engine.exitReplay(); return; }
+      if ((k === 'Delete' || k === 'Backspace') && chosen) return draw.remove(s.selected);
+      if (k === 'Enter') { if (s.selected.length === 1 && (el === document.body || host.current?.contains(el))) act(() => draw.open(draw.picked()[0])); return; }
+      // While replay runs, left, right and Space belong to it.
+      if (replay && (k === 'Space' || k === 'Left' || k === 'Right')) return act(() => { if (!e.repeat || k !== 'Space') run(k === 'Space' ? 'play' : k === 'Left' ? 'back' : 'forward', engine); });
+      if (chosen && ['Left', 'Right', 'Up', 'Down'].includes(bare) && !(replay && cmd?.section === 'Replay')) {
+        const n = k === bare ? 1 : 10;
+        return act(() => draw.nudge(bare === 'Left' ? -n : bare === 'Right' ? n : 0, bare === 'Up' ? -n : bare === 'Down' ? n : 0));
+      }
+      // Space still presses a button reached with Tab.
+      if (bare === 'Space' && el.matches('button:focus-visible, a:focus-visible')) return;
+      if (cmd) return act(() => { if (!e.repeat || cmd.hold) run(cmd.id, engine); });
+      const t = toolFor(k);
+      if (t) act(() => armTool(engine, t));
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
@@ -251,7 +259,7 @@ export default function Workspace() {
 
   const info = getSymbol(symbol);
   // Both layouts keep <main> in the same place, so the chart carries on when a window changes from one to the other.
-  return <div className={`app${mobile ? ' mobile' : ''}${mobile && focus ? ' focus' : ''}${watchOpen ? '' : ' watch-closed'}`} style={{ '--watch': watchOpen ? `${watchWidth}px` : '0px' } as React.CSSProperties}>
+  return <div className={`app${mobile ? ' mobile' : ''}${mobile && focus ? ' focus' : ''}${!mobile && focus ? ' wide' : ''}${watchOpen ? '' : ' watch-closed'}`} style={{ '--watch': watchOpen ? `${watchWidth}px` : '0px' } as React.CSSProperties}>
     {mobile ? <Header /> : engine ? <TopBar engine={engine} /> : <header className="top" />}
     {mobile ? <Times /> : engine ? <Toolbar engine={engine} /> : <div className="tools" />}
     <main inert={mobile && tab !== 'chart'}>
@@ -262,7 +270,7 @@ export default function Workspace() {
           <div className="ohlc num">{[['O', 'o'], ['H', 'h'], ['L', 'l'], ['C', 'c']].map(([a, k]) => <span key={k}><em>{a}</em><span data-k={k} /></span>)}<span data-k="chg" /></div>
           {indicators.filter((i) => !i.hidden).map((i) => <button key={i.id} className="chip num" onClick={() => useSession.getState().set({ dialog: 'indicators' })}><span style={{ color: i.type === 'volume' ? C.muted : ink(i.color) }}>{INDICATORS[i.type].name} {i.params.join(' ')}</span><span data-k={i.id} /></button>)}
         </div>
-        {engine && (mobile ? <><Probe engine={engine} />{focus && <FocusExit />}</> : <DrawingBar engine={engine} />)}
+        {engine && (mobile ? <><Probe engine={engine} />{focus && <FocusExit />}</> : <><DrawingBar engine={engine} />{focus && <button className="btn wide-exit" title={`Show everything again (${show('Alt+Enter')})`} onClick={() => run('maximise', engine)}>Exit full chart</button>}</>)}
         {notice && <div className="float notice" role="status">{notice}<button className="icon" aria-label="Dismiss" onClick={() => useSession.getState().set({ notice: '' })}><Icon name="close" size={14} /></button></div>}
         {status === 'loading' && <div className="cover">Loading {symbol}…</div>}
         {status === 'error' && <div className="cover solid"><p>Couldn’t load {symbol} {tf}. {error}.</p><button className="btn primary" onClick={() => void engine?.load(symbol, tf)}>Try again</button></div>}
@@ -274,6 +282,7 @@ export default function Workspace() {
     </main>
     {mobile ? <>{engine && tab !== 'chart' && <Pages engine={engine} />}<Nav />{engine && <Sheets engine={engine} />}</> : <><Watchlist engine={engine} /><WatchHandle /></>}
     <Dialogs />
+    {engine && <QuickDialogs engine={engine} />}
     {engine && <DrawingSettings engine={engine} />}
     {engine && <DrawingMenu engine={engine} />}
     <div className="toasts" aria-live="assertive">{toasts.map((t) => <div key={t.id} className="toast" onClick={() => useSession.getState().set({ toasts: useSession.getState().toasts.filter((x) => x !== t) })}><Icon name="bell" /><div><b>{t.title}</b><span>{t.body}</span></div></div>)}</div>

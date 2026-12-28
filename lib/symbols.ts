@@ -1,6 +1,6 @@
 export type SymbolInfo = {
   id: string; name: string; group: 'Crypto' | 'Metals' | 'Indices' | 'Forex';
-  /** `market` symbols come from Capital.com when it is set up, and from Yahoo otherwise. */
+  /** `market` symbols come from Capital.com when it is set up, and from Yahoo only when it is not. */
   source: 'binance' | 'market'; ticker: string; digits: number;
   /** Its name at Capital.com. */ epic?: string;
 };

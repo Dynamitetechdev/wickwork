@@ -32,7 +32,7 @@ export const STARTERS: Template[] = [
   { id: 'demand', family: 'rect', name: 'Demand zone', style: { color: GREEN, width: 1, fill: 0.18, extend: true, text: 'Demand', align: 'end' } },
   { id: 'supply', family: 'rect', name: 'Supply zone', style: { color: RED, width: 1, fill: 0.18, extend: true, text: 'Supply', align: 'end' } },
   { id: 'fvg', family: 'rect', name: 'Fair value gap', style: { color: BLUE, width: 0, fill: 0.18, mid: true, text: 'FVG' } },
-  { id: 'support', family: 'line', name: 'Support', style: { color: GREEN, width: 2, text: 'Support' } },
-  { id: 'resistance', family: 'line', name: 'Resistance', style: { color: RED, width: 2, text: 'Resistance' } },
+  { id: 'support', family: 'line', name: 'Support', style: { color: GREEN, width: 1, text: 'Support' } },
+  { id: 'resistance', family: 'line', name: 'Resistance', style: { color: RED, width: 1, text: 'Resistance' } },
   { id: 'bos', family: 'line', name: 'Break of structure', style: { color: BLUE, width: 1, dash: 'dashed', text: 'BOS' } },
 ];

@@ -5,7 +5,7 @@ import type { ThemeName } from './theme.ts';
 import { SMC_DEFAULT, type SmcOptions } from './smc.ts';
 import { STARTERS } from './styles.ts';
 import type { Source } from './symbols.ts';
-import type { Alert, ChartStyle, Drawing, Position, Template, Timeframe, ToolId, Trade } from './types.ts';
+import type { Alert, ChartStyle, Drawing, Layout, Position, Template, Timeframe, ToolId, Trade } from './types.ts';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 export const makeIndicator = (type: IndicatorType, params?: number[], color?: string): Indicator => ({
@@ -14,7 +14,7 @@ export const makeIndicator = (type: IndicatorType, params?: number[], color?: st
 
 /** Saved in this browser. */
 type Settings = {
-  symbol: string; tf: Timeframe; style: ChartStyle; magnet: boolean; log: boolean;
+  symbol: string; tf: Timeframe; style: ChartStyle; magnet: boolean; log: boolean; percent: boolean; invert: boolean;
   theme: ThemeName; up: string; down: string; grid: boolean; watchWidth: number; watchOpen: boolean; side: 'watch' | 'objects';
   /** The open list. The others wait in `lists`. */
   watchlist: string[]; listName: string; lists: { name: string; ids: string[] }[];
@@ -22,6 +22,7 @@ type Settings = {
   indicators: Indicator[]; drawings: Record<string, Drawing[]>; alerts: Alert[];
   /** Where each symbol's price last came from. */ sources: Record<string, Source>;
   /** `using` is the template each tool draws with, by id. */
+  layouts: Layout[]; /** The layout last saved or opened. */ layout: string;
   templates: Template[]; using: Partial<Record<ToolId, string>>;
   /** Keep a drawing tool active after use. */
   stay: boolean; lockAll: boolean; hideAll: boolean;
@@ -30,15 +31,22 @@ type Settings = {
   set: (p: Partial<Settings>) => void;
 };
 export const useSettings = create<Settings>()(persist((set) => ({
-  symbol: 'BTCUSDT', tf: '1h', style: 'candles', magnet: false, log: false,
+  symbol: 'BTCUSDT', tf: '1h', style: 'candles', magnet: false, log: false, percent: false, invert: false,
   theme: 'light', up: '', down: '', grid: true, watchWidth: 320, watchOpen: true, side: 'watch',
   watchlist: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'GOLD', 'SILVER', 'US30', 'US100', 'GER40', 'UK100', 'JP225', 'CHFJPY', 'AUDNZD', 'GBPAUD', 'EURCAD'],
   listName: 'Main', lists: [], pins: ['trend', 'hline', 'rect', 'fib', 'smc:Bullish OB'],
   indicators: [makeIndicator('volume'), makeIndicator('ema', [21]), makeIndicator('ema', [200], '#6FB7E9')],
-  drawings: {}, alerts: [], sources: {}, templates: STARTERS, using: {},
+  drawings: {}, alerts: [], sources: {}, layouts: [], layout: '', templates: STARTERS, using: {},
   stay: false, lockAll: false, hideAll: false, account: 10000, risk: 1, smc: SMC_DEFAULT,
   set,
-}), { name: 'wickwork', version: 1 }));
+}), {
+  name: 'wickwork', version: 2,
+  // Lines used to start at 2 px. The two built-in templates that still say so follow the new default.
+  migrate: (old) => {
+    const s = old as Settings;
+    return { ...s, ...(s.templates && { templates: s.templates.map((t) => ((t.id === 'support' || t.id === 'resistance') && t.style.width === 2 ? { ...t, style: { ...t.style, width: 1 } } : t)) }) };
+  },
+}));
 
 export type Pointer = 'cross' | 'dot' | 'arrow' | 'eraser';
 export type Paper = { balance: number; position: Position | null; trades: Trade[] };
@@ -57,9 +65,9 @@ type Session = {
   menu: { x: number; y: number; at?: { x: number; y: number }; price?: number | null } | null;
   /** Asks the drawing bar to focus its text box. */ typing: boolean;
   replay: 'off' | 'pick' | 'on'; playing: boolean; speed: number; cutoff: number; atEnd: boolean;
-  paper: Paper; panel: 'backtest' | 'trades' | 'alerts' | null; dialog: 'symbol' | 'indicators' | 'settings' | 'smc' | 'drawing' | MobileSheet | null;
+  paper: Paper; panel: 'backtest' | 'trades' | 'alerts' | null; dialog: 'symbol' | 'indicators' | 'settings' | 'smc' | 'drawing' | 'quick' | 'date' | 'layouts' | 'save' | 'shortcuts' | MobileSheet | null;
   toasts: { id: string; title: string; body: string }[];
-  /** Phone layout: the open tab, and whether everything but the chart is hidden. */
+  /** Phone layout: the open tab, and whether everything but the chart is hidden, which the desktop can do too. */
   tab: Tab; focus: boolean;
   /** Taps add to the selection. */ multi: boolean;
   /** Points placed so far, and whether the crosshair has been moved for the next one. */

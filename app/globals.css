@@ -172,3 +172,17 @@ dialog[open] { display: flex; } dialog::backdrop { background: #081013B0; }
   .watch-scroll, .cols { --cols: minmax(0, 1fr) 74px 54px; } .cols span:nth-child(3), .row-main > :nth-child(3) { display: none; }
 }
 .watch-closed .watch { display: none; }
+
+/* Quick search, layouts and the shortcuts list */
+.found .pick b { flex: 1; font-weight: 500; } .found .pick span { flex: none; font-size: 12px; } .found kbd { min-width: 52px; text-align: right; }
+.found kbd, .keys kbd { font: inherit; color: var(--muted); white-space: nowrap; }
+.keys > div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--line); } .keys kbd { white-space: normal; text-align: right; }
+.goto { display: flex; align-items: center; gap: 8px; } .goto input:not([type=time]) { flex: 1; min-width: 0; }
+/* Maximised chart */
+.app.wide { grid-template: 0 minmax(0, 1fr) / 0 minmax(0, 1fr) 0; } .app.wide :is(.top, .tools, .watch, .watch-handle, .ranges) { display: none; } .app.wide main { grid-area: 2 / 2; }
+.wide-exit { position: absolute; z-index: 5; top: 8px; right: 76px; background: var(--panel); }
+dialog { outline: none; }
+/* The top bar sheds what quick search and the keyboard also reach. */
+@media (max-width: 1420px) { .top .wide1 { display: none; } }
+@media (max-width: 1320px) { .top .wide2 { display: none; } }
+@media (max-width: 1150px) { .top .wide3 { display: none; } }

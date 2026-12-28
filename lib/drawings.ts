@@ -25,7 +25,7 @@ const sub = (a: XY, b: XY): XY => ({ x: a.x - b.x, y: a.y - b.y });
 const mix = (a: XY, b: XY, k = 0.5): XY => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
 const dist = (a: XY, b: XY) => Math.hypot(a.x - b.x, a.y - b.y);
 const corners = (a: XY, b: XY): XY[] => [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }];
-const segDist = (p: XY, a: XY, b: XY) => {
+export const segDist = (p: XY, a: XY, b: XY) => {
   const dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy;
   const t = len ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len)) : 0;
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
@@ -403,6 +403,33 @@ export function dragHandle(d: Drawing, k: number, at: Point): Drawing {
   else if (d.tool === 'channel' && k > 2) pts[2] = at;
   else pts[k] = (d.tool === 'long' || d.tool === 'short') && k === 2 ? { t: pts[2].t, p: at.p } : at;
   return tidy({ ...d, pts }, k);
+}
+const LINEAR = ['trend', 'arrow', 'ray', 'extended', 'info', 'angle', 'path', 'polyline', 'channel'], EVEN = ['rect', 'ellipse'];
+/** What Shift does to point `k` of a drawing: which point it lines up with, and whether as a line or as a square. */
+export function guide(d: Drawing, k: number): { from: Point; even: boolean } | null {
+  if (EVEN.includes(d.tool)) { if (k > 3) return null; const [t, p] = GRIPS[k]; return { from: { t: d.pts[1 - t!].t, p: d.pts[1 - p!].p }, even: true }; }
+  if (!LINEAR.includes(d.tool) || (d.tool === 'channel' && k > 1)) return null;
+  const from = d.pts[k ? k - 1 : 1];
+  return from ? { from, even: false } : null;
+}
+/** Turns a pointer position into one level with, straight above, or at 45° to `a`. `snap` puts x on a candle first, so the angle stays exact. */
+export function straighten(a: XY, p: XY, even: boolean, snap: (x: number) => number): XY {
+  const dx = p.x - a.x, dy = p.y - a.y, turn = Math.round(Math.atan2(dy, dx) / (Math.PI / 4));
+  if (!even && turn % 4 === 0) return { x: p.x, y: a.y };
+  if (!even && turn % 2 === 0) return { x: a.x, y: p.y };
+  const x = snap(a.x + Math.max(Math.abs(dx), Math.abs(dy)) * (dx < 0 ? -1 : 1));
+  return { x, y: a.y + Math.abs(x - a.x) * (dy < 0 ? -1 : 1) };
+}
+/** Cuts a stroke where the eraser touches it. Returns the pieces left, or null when it missed. */
+export function erase(q: XY[], p: XY, reach: number): number[][] | null {
+  const out: number[][] = [];
+  let run: number[] = [], hit = false;
+  for (let i = 1; i < q.length; i++) {
+    if (segDist(p, q[i - 1], q[i]) < reach) { hit = true; if (run.length) out.push(run); run = []; }
+    else { if (!run.length) run.push(i - 1); run.push(i); }
+  }
+  if (run.length) out.push(run);
+  return hit ? out : null;
 }
 export function handleCursor(d: Drawing, k: number, q: XY[]) {
   if (d.tool === 'hline' || ((d.tool === 'long' || d.tool === 'short') && k === 2)) return 'ns-resize';
