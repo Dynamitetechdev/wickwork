@@ -139,6 +139,12 @@ test('every tool draws finite shapes and can be clicked', () => {
   }
   for (const p of PRESETS) assert.ok(TOOLS[p.tool], p.name);
 });
+test('a position shows its ratio and prices only once it is clicked', () => {
+  const d: Drawing = { id: 'a', tool: 'long', color: '#111111', width: 1, pts: [{ t: 0, p: 100 }, { t: 36000, p: 106 }, { t: 36000, p: 97 }] }, q = [{ x: 0, y: 100 }, { x: 90, y: 40 }, { x: 90, y: 130 }];
+  const says = (on: boolean) => shapesOf(d, q, env, on).flatMap((s) => ('say' in s ? [s.say] : []));
+  assert.deepEqual(says(false), []);
+  assert.ok(says(true).length === 3 && says(true).some((t) => t.startsWith('1 : 2.00')));
+});
 test('fib levels give the textbook prices and can be changed', () => {
   const says = (d: Partial<Drawing>) => shapesOf({ id: 'a', tool: 'fib', color: '#111111', width: 1, pts: [{ t: 0, p: 60000 }, { t: 36000, p: 70000 }], ...d }, [{ x: 0, y: 100 }, { x: 40, y: 0 }, { x: 60, y: 60 }], env).flatMap((s) => ('say' in s ? [s.say] : []));
   assert.deepEqual(says({}), ['0  70,000.00', '0.236  67,640.00', '0.382  66,180.00', '0.5  65,000.00', '0.618  63,820.00', '0.786  62,140.00', '1  60,000.00']);

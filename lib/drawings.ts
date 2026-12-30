@@ -306,8 +306,8 @@ export function shapesOf(d: Drawing, q: XY[], env: Env, active = false): Shape[]
       if (active) {
         pill(`Target ${fmt(d.pts[1].p, digits)}  ${pct(reward / entry)}  ${signed(reward, digits)}  +$${fmt(cash * r, 2)}`, mid, outer(b.y), C.up);
         pill(`Stop ${fmt(d.pts[2].p, digits)}  ${pct(-risk / entry)}  ${signed(-risk, digits)}  −$${fmt(cash, 2)}`, mid, outer(c.y), C.down);
+        pill(`${risk ? `1 : ${r.toFixed(2)}` : '–'}  Entry ${fmt(entry, digits)}${env.dollars && risk ? `  Size ${fmt(cash / risk, 4)}` : ''}`, mid, a.y, C.panel, C.text);
       }
-      pill(`${risk ? `1 : ${r.toFixed(2)}` : '–'}${active ? `  Entry ${fmt(entry, digits)}${env.dollars && risk ? `  Size ${fmt(cash / risk, 4)}` : ''}` : ''}`, mid, a.y, C.panel, C.text);
       break;
     }
     case 'pricerange': case 'daterange': case 'range': case 'measure': {
@@ -494,7 +494,9 @@ export function paint(ctx: CanvasRenderingContext2D, raw: Drawing, q: XY[], env:
   };
   ctx.save();
   if (TOOLS[d.tool].label === 'line') gap();
-  for (const s of shapesOf(d, q, env, active)) {
+  // A position's labels cover candles, so they wait for a click. Passing over it is not enough.
+  const full = d.tool === 'long' || d.tool === 'short' ? state === 'selected' : active;
+  for (const s of shapesOf(d, q, env, full)) {
     if ('say' in s) {
       ctx.font = `${s.size ? 600 : 500} ${s.size ?? 12}px ${FONT}`;
       const tw = ctx.measureText(s.say).width + 12, x = s.align === 'center' ? s.x - tw / 2 : s.x, half = (s.size ?? 12) / 2 + 4;
