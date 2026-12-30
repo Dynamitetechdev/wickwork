@@ -19,7 +19,7 @@ export function run(id: CommandId, engine: ChartEngine) {
   const s = useSession.getState(), c = useSettings.getState(), { draw } = engine, replay = s.replay === 'on';
   const does: Record<CommandId, () => void> = {
     quick: () => s.set({ dialog: 'quick' }), indicators: () => s.set({ dialog: 'indicators' }), layouts: () => s.set({ dialog: 'layouts' }), save: () => s.set({ dialog: 'save' }),
-    smc: () => s.set({ dialog: 'smc' }), settings: () => s.set({ dialog: 'settings' }), shortcuts: () => s.set({ dialog: 'shortcuts' }), date: () => s.set({ dialog: 'date' }),
+    smc: () => s.set({ dialog: 'smc' }), settings: () => s.set({ dialog: 'settings' }), link: () => s.set({ dialog: 'link' }), shortcuts: () => s.set({ dialog: 'shortcuts' }), date: () => s.set({ dialog: 'date' }),
     undo: () => draw.undo(), redo: () => draw.redo(),
     left: () => engine.scroll(-1), right: () => engine.scroll(1), farLeft: () => engine.page(-0.5), farRight: () => engine.page(0.5), zoomIn: () => engine.zoom(0.8), zoomOut: () => engine.zoom(1.25),
     snapshot: () => snapshot(engine), reset: () => engine.resetView(),

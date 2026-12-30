@@ -34,7 +34,7 @@ function play(loop: boolean) {
 }
 /** Sounds for as long as any alert that wants an alarm is ringing. */
 function syncAlarm() {
-  const { alerts, drawings } = useSettings.getState(), on = alerts.some((a) => a.ringing && a.remind === undefined && attached(a, drawings));
+  const { alerts, drawings } = useSettings.getState(), on = !useSession.getState().catching && alerts.some((a) => a.ringing && a.remind === undefined && attached(a, drawings));
   if (on && !alarm && audio) alarm = play(true);
   else if (!on && alarm) { alarm.stop(); alarm = null; }
 }
@@ -66,6 +66,7 @@ function announce(a: Alert, title: string, body: string) {
 }
 
 function onPrice(id: string, price: number, source: Source) {
+  if (useSession.getState().catching) return;
   const before = cfg.getState();
   // Two sources never quite agree. Changing from one to the other must not look like price crossing a line.
   if (before.sources[id] !== source) before.set({ sources: { ...before.sources, [id]: source }, alerts: before.alerts.map((a) => (a.symbol === id && !a.firedAt ? { ...a, side: null } : a)) });
@@ -126,7 +127,7 @@ export function startAlarms() {
   const off = onAnyTick(onPrice), timer = setInterval(ringAgain, 2000), worker = navigator.serviceWorker;
   // Clicking the notification counts as having seen it.
   const heard = (e: MessageEvent) => { if (typeof e.data?.seen === 'string') stopRinging(e.data.seen); };
-  const unsub = cfg.subscribe(syncAlarm), wakes = ['pointerdown', 'pointerup', 'keydown'];
+  const unsub = cfg.subscribe(syncAlarm), caught = useSession.subscribe((s, old) => { if (s.catching !== old.catching) syncAlarm(); }), wakes = ['pointerdown', 'pointerup', 'keydown'];
   worker?.addEventListener('message', heard); wakes.forEach((k) => window.addEventListener(k, unlockAudio, true)); syncAlarm();
-  return () => { off(); clearInterval(timer); worker?.removeEventListener('message', heard); wakes.forEach((k) => window.removeEventListener(k, unlockAudio, true)); unsub(); alarm?.stop(); alarm = null; };
+  return () => { off(); clearInterval(timer); worker?.removeEventListener('message', heard); wakes.forEach((k) => window.removeEventListener(k, unlockAudio, true)); unsub(); caught(); alarm?.stop(); alarm = null; };
 }

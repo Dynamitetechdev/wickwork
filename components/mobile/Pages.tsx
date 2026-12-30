@@ -110,7 +110,7 @@ function Alerts({ engine }: Props) {
 }
 
 function Menu({ engine }: Props) {
-  const { theme, smc, set } = useSettings(), [notes, setNotes] = useState(() => ('Notification' in window ? Notification.permission : 'missing'));
+  const { theme, smc, link, set } = useSettings(), [notes, setNotes] = useState(() => ('Notification' in window ? Notification.permission : 'missing'));
   const go = (icon: string, name: string, about: string, act: () => void) => <li><button className="menu-row" onClick={act}><Icon name={icon} size={20} /><span><b>{name}</b><small>{about}</small></span></button></li>;
   const chart = (f: () => void) => () => { ses().set({ tab: 'chart' }); f(); };
   return <><Head title="Menu" /><div className="page-body">
@@ -122,10 +122,10 @@ function Menu({ engine }: Props) {
       {go('indicators', 'Indicators', 'Averages, RSI, MACD and more', () => ses().set({ dialog: 'indicators' }))}
       {go('smc', 'Smart money', smc.on ? 'Marking the chart automatically' : 'Automatic marking is off', () => ses().set({ dialog: 'smc' }))}
       {go('gear', 'Chart settings', 'Candle colours and grid', () => ses().set({ dialog: 'settings' }))}</ul>
-    <h2>App</h2>
+    <h2>App</h2><ul>{go('hub', 'Sync my devices', link ? 'On. Same drawings on your computer and phone' : 'Off. See your drawings on your computer too', () => ses().set({ dialog: 'link' }))}</ul>
     <div className="setting"><span>Theme</span><Seg label="Theme" value={theme} onPick={(t) => set({ theme: t })} options={[['light', 'White'], ['dark', 'Dark']]} /></div>
     <div className="setting"><span>Notifications<small>{{ granted: 'On for this phone', denied: 'Blocked in your browser settings', missing: 'On iPhone, add Wickwork to your Home Screen first' }[notes as string] ?? 'Off'}</small></span>{notes === 'default' && <button className="btn" onClick={async () => setNotes(await Notification.requestPermission())}>Turn on</button>}</div>
-    <p className="tip">For a full-screen app, open your browser’s share or options menu and choose Add to Home Screen. Drawings, lists and settings are saved in this browser only.</p></div></>;
+    <p className="tip">For a full-screen app, open your browser’s share or options menu and choose Add to Home Screen. {link ? 'Drawings and lists are shared with your linked devices.' : 'Drawings, lists and settings are saved in this browser only.'}</p></div></>;
 }
 
 export default function Pages({ engine }: Props) {

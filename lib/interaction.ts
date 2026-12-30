@@ -88,6 +88,11 @@ export class DrawingController {
   }
   undo() { this.travel(this.undoStack, this.redoStack); }
   redo() { this.travel(this.redoStack, this.undoStack); }
+  /** Takes changes made on another device into the undo history, so undoing here never undoes them there. */
+  absorb(changes: Map<string, Drawing | null>) {
+    const into = (list: Drawing[]) => { const have = new Set(list.map((d) => d.id)); return [...list.flatMap((d) => { const c = changes.get(d.id); return c === undefined ? [d] : c ? [c] : []; }), ...[...changes.values()].filter((d): d is Drawing => !!d && !have.has(d.id))]; };
+    this.undoStack = this.undoStack.map(into); this.redoStack = this.redoStack.map(into); this.e.repaint();
+  }
   reset() { this.cancel(); this.undoStack = []; this.redoStack = []; this.lastEdit = ''; }
 
   /** Edits in a row with the same `run` name, such as typing or dragging a slider, undo as one step. */

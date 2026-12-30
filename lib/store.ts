@@ -5,6 +5,7 @@ import type { ThemeName } from './theme.ts';
 import { SMC_DEFAULT, type SmcOptions } from './smc.ts';
 import { STARTERS } from './styles.ts';
 import type { Source } from './symbols.ts';
+import type { Base } from './syncData.ts';
 import type { Alert, ChartStyle, Drawing, Layout, Position, Template, Timeframe, ToolId, Trade } from './types.ts';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
@@ -28,6 +29,8 @@ type Settings = {
   stay: boolean; lockAll: boolean; hideAll: boolean;
   /** Used to size long and short positions. */
   account: number; risk: number; smc: SmcOptions;
+  /** The private link shared with other devices. Kept with the data it describes, so the two are always saved together. */
+  link: { key: string; rev: number; base: Base } | null;
   set: (p: Partial<Settings>) => void;
 };
 export const useSettings = create<Settings>()(persist((set) => ({
@@ -37,7 +40,7 @@ export const useSettings = create<Settings>()(persist((set) => ({
   listName: 'Main', lists: [], pins: ['trend', 'hline', 'rect', 'fib', 'smc:Bullish OB'],
   indicators: [makeIndicator('volume'), makeIndicator('ema', [21]), makeIndicator('ema', [200], '#6FB7E9')],
   drawings: {}, alerts: [], sources: {}, layouts: [], layout: '', templates: STARTERS, using: {},
-  stay: false, lockAll: false, hideAll: false, account: 10000, risk: 1, smc: SMC_DEFAULT,
+  stay: false, lockAll: false, hideAll: false, account: 10000, risk: 1, smc: SMC_DEFAULT, link: null,
   set,
 }), {
   name: 'wickwork', version: 2,
@@ -65,11 +68,12 @@ type Session = {
   menu: { x: number; y: number; at?: { x: number; y: number }; price?: number | null; /** Opened on the price scale. */ scale?: boolean } | null;
   /** Asks the drawing bar to focus its text box. */ typing: boolean;
   replay: 'off' | 'pick' | 'on'; playing: boolean; speed: number; cutoff: number; atEnd: boolean;
-  paper: Paper; panel: 'backtest' | 'trades' | 'alerts' | null; dialog: 'symbol' | 'indicators' | 'settings' | 'smc' | 'drawing' | 'quick' | 'date' | 'layouts' | 'save' | 'shortcuts' | MobileSheet | null;
+  paper: Paper; panel: 'backtest' | 'trades' | 'alerts' | null; dialog: 'symbol' | 'indicators' | 'settings' | 'smc' | 'drawing' | 'quick' | 'date' | 'layouts' | 'save' | 'shortcuts' | 'link' | MobileSheet | null;
   toasts: { id: string; title: string; body: string }[];
   /** Phone layout: the open tab, and whether everything but the chart is hidden, which the desktop can do too. */
   tab: Tab; focus: boolean;
   /** Taps add to the selection. */ multi: boolean; /** The browser will not play sound until the page is clicked. */ muted: boolean;
+  /** Link sync: checking what happened while away, when it last worked, what went wrong, and a link waiting for a yes. */ catching: boolean; synced: number; syncError: string; joining: string | null;
   /** Points placed so far, and whether the crosshair has been moved for the next one. */
   step: { n: number; aimed: boolean };
   /** What the alert sheet is for. */ editing: { symbol: string; id?: string };
@@ -80,7 +84,7 @@ export const useSession = create<Session>()((set) => ({
   status: 'loading', error: '', live: false, notice: '', source: 'binance', tool: null, preset: null, pointer: 'cross', selected: [], canPaste: false, menu: null, typing: false,
   replay: 'off', playing: false, speed: 4, cutoff: 0, atEnd: false,
   paper: freshPaper(), panel: null, dialog: null, toasts: [],
-  tab: 'chart', focus: false, multi: false, muted: false, step: { n: 0, aimed: false }, editing: { symbol: '' },
+  tab: 'chart', focus: false, multi: false, muted: false, catching: false, synced: 0, syncError: '', joining: null, step: { n: 0, aimed: false }, editing: { symbol: '' },
   set,
   toast: (title, body) => {
     const id = uid();

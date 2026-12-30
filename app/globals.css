@@ -186,3 +186,5 @@ dialog { outline: none; }
 @media (max-width: 1420px) { .top .wide1 { display: none; } }
 @media (max-width: 1320px) { .top .wide2 { display: none; } }
 @media (max-width: 1150px) { .top .wide3 { display: none; } }
+.qr { display: block; width: 220px; max-width: 100%; margin: 0 auto; border-radius: 8px; }
+.dialog > .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .dialog > .text-form { display: flex; gap: 8px; } .dialog > .text-form input { flex: 1; min-width: 0; }

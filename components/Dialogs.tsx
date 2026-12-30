@@ -124,6 +124,7 @@ function SettingsDialog() {
       <label className="setting"><span>Bearish candles</span><input type="color" value={down || THEMES[theme].down} onChange={(e) => set({ down: e.target.value })} /></label>
       <label className="setting"><span>Grid lines</span><input type="checkbox" checked={grid} onChange={(e) => set({ grid: e.target.checked })} /></label>
       <label className="setting"><span>Countdown to candle close<small>Time left, beside the price</small></span><input type="checkbox" checked={countdown} onChange={(e) => set({ countdown: e.target.checked })} /></label>
+      <div className="setting"><span>Phone and computer<small>Same drawings on both, private to you</small></span><button className="btn" onClick={() => useSession.getState().set({ dialog: 'link' })}>Sync my devices</button></div>
       <div className="setting"><span className="muted">Saved in this browser</span><button className="btn" onClick={() => set({ theme: 'light', up: '', down: '', grid: true, countdown: true })}>Reset to defaults</button></div>
     </Shell>
   );

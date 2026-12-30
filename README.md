@@ -68,3 +68,12 @@ Narrow screens, and phones held sideways, get their own layout (`components/mobi
 2. In Settings > API integrations, generate a key and give it its own password. Every Capital.com key can place trades, so use a demo account and not a funded one.
 3. Copy `.env.example` to `.env.local`, fill it in, and run `npm run check:capital`. It says which symbols were found.
 4. For the deployed site, add the same values as environment variables at your host. Anyone who can open the site then sees prices fetched with your key, so check Capital.com's terms or keep the site private.
+
+## The same drawings on two devices
+
+**Settings > Sync my devices** makes a private code. Scan it with a phone and both devices share drawings, alerts, watchlists, templates, layouts and indicators. There are no accounts: whoever has the code has access. It needs a small database:
+
+1. In the Vercel project, open **Storage**, choose **Upstash for Redis** and the free plan, and connect it to the project. That adds `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+2. Redeploy.
+
+Records are kept per drawing (`lib/syncData.ts`), so changes to different drawings never overwrite each other. For the same drawing, the last change to arrive wins.

@@ -10,6 +10,7 @@ import { INDICATORS } from '@/lib/indicators';
 import { combo, commandFor, show, toolFor } from '@/lib/keys';
 import { useSession, useSettings } from '@/lib/store';
 import { everySeconds, fmt, getSymbol, sourceName } from '@/lib/symbols';
+import { readLink, startSync } from '@/lib/sync';
 import { C, applyTheme, ink } from '@/lib/theme';
 import { TIMEFRAMES, type ChartStyle, type Timeframe } from '@/lib/types';
 import Dialogs, { NumberField } from './Dialogs';
@@ -19,6 +20,7 @@ import DrawingSettings from './DrawingSettings';
 import Icon from './Icon';
 import Panel from './Panel';
 import QuickDialogs from './QuickDialogs';
+import SyncDialog from './SyncDialog';
 import { run } from './commands';
 import Toolbar, { armTool } from './Toolbar';
 import Watchlist from './Watchlist';
@@ -138,7 +140,7 @@ export default function Workspace() {
   const { symbol, tf, style, log, percent, invert, countdown, indicators, alerts, drawings, theme, up, down, grid, watchWidth, watchOpen, smc, hideAll, lockAll, account, risk } = useSettings();
   // Set before children paint, so canvas and CSS always agree.
   useMemo(() => applyTheme(theme, up, down), [theme, up, down]);
-  const { status, error, live, notice, tool, selected, replay, toasts, pointer, tab, focus, panel, source, muted } = useSession();
+  const { status, error, live, notice, tool, selected, replay, toasts, dialog, pointer, tab, focus, panel, source, muted } = useSession();
 
   useEffect(() => {
     // The legend is written straight to the DOM so crosshair moves never go through React.
@@ -160,8 +162,11 @@ export default function Workspace() {
     };
     const e = new ChartEngine(host.current!, write);
     setEngine(e); startQuotes(); prepareNotices();
-    const off = startAlarms();
-    return () => { off(); e.destroy(); setEngine(null); };
+    const stops = [startAlarms(), startSync((id, changes) => { if (id === e.symbol) e.draw.absorb(changes); })];
+    // The code is taken out of the address at once, so it does not stay in the history.
+    const invited = () => { if (!location.hash.startsWith('#link=')) return; const joining = readLink(location.hash); history.replaceState(null, '', location.pathname); if (joining) useSession.getState().set({ joining, dialog: 'link' }); };
+    invited(); window.addEventListener('hashchange', invited);
+    return () => { stops.forEach((f) => f()); window.removeEventListener('hashchange', invited); e.destroy(); setEngine(null); };
   }, []);
 
   useEffect(() => { engine?.retheme(grid); }, [engine, theme, up, down, grid]);
@@ -247,6 +252,7 @@ export default function Workspace() {
     </main>
     {mobile ? <>{engine && tab !== 'chart' && <Pages engine={engine} />}<Nav />{engine && <Sheets engine={engine} />}</> : <><Watchlist engine={engine} /><WatchHandle /></>}
     <Dialogs />
+    {dialog === 'link' && <SyncDialog />}
     {engine && <QuickDialogs engine={engine} />}
     {engine && <DrawingSettings engine={engine} />}
     {engine && <DrawingMenu engine={engine} />}
