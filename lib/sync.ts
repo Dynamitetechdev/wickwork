@@ -49,7 +49,8 @@ async function rounds() {
       // What was changed here in the meantime is newer and goes out next. A device that has just joined takes everything instead.
       const base = agree(link.base, out), take = incoming.filter(([k, v]) => !link.rev || (now.has(k) ? hash(now.get(k)!) : undefined) === base[k] || (now.get(k) ?? null) === v);
       const { next, drawn } = merge(state, take);
-      cfg.getState().set({ ...(next as object), link: { key: link.key, rev: reply.rev, base: agree(base, incoming) } });
+      // Nothing new either way needs no saving, which would only wake up other tabs.
+      if (reply.rev !== link.rev || out.length || incoming.length) cfg.getState().set({ ...(next as object), link: { key: link.key, rev: reply.rev, base: agree(base, incoming) } });
       if (drawn.size) {
         drawn.forEach((changes, symbol) => tell(symbol, changes));
         const { selected } = ses.getState(), gone = selected.filter((id) => [...drawn.values()].some((m) => m.get(id) === null));

@@ -8,11 +8,11 @@ import { useMobile } from '@/lib/mobile';
 import { prepareNotices } from '@/lib/notify';
 import { INDICATORS } from '@/lib/indicators';
 import { combo, commandFor, show, toolFor } from '@/lib/keys';
-import { useSession, useSettings } from '@/lib/store';
+import { followTabs, useSession, useSettings } from '@/lib/store';
 import { everySeconds, fmt, fullLabel, getSymbol, label, sourceName, venue } from '@/lib/symbols';
 import { readLink, startSync } from '@/lib/sync';
 import { C, applyTheme, ink } from '@/lib/theme';
-import { TIMEFRAMES, type ChartStyle, type Timeframe } from '@/lib/types';
+import { TIMEFRAMES, type ChartStyle, type Drawing, type Timeframe } from '@/lib/types';
 import Dialogs, { NumberField } from './Dialogs';
 import DrawingBar from './DrawingBar';
 import DrawingMenu from './DrawingMenu';
@@ -162,7 +162,13 @@ export default function Workspace() {
     };
     const e = new ChartEngine(host.current!, write);
     setEngine(e); startQuotes(); prepareNotices();
-    const stops = [startAlarms(), startSync((id, changes) => { if (id === e.symbol) e.draw.absorb(changes); })];
+    const taken = (drawn: Map<string, Map<string, Drawing | null>>) => {
+      const changes = drawn.get(e.symbol), s = useSession.getState();
+      if (!changes) return;
+      e.draw.absorb(changes);
+      if (s.selected.some((id) => changes.get(id) === null)) s.set({ selected: s.selected.filter((id) => changes.get(id) !== null), menu: null });
+    };
+    const stops = [startAlarms(), startSync((id, changes) => { if (id === e.symbol) e.draw.absorb(changes); }), followTabs(taken)];
     // The code is taken out of the address at once, so it does not stay in the history.
     const invited = () => { if (!location.hash.startsWith('#link=')) return; const joining = readLink(location.hash); history.replaceState(null, '', location.pathname); if (joining) useSession.getState().set({ joining, dialog: 'link' }); };
     invited(); window.addEventListener('hashchange', invited);

@@ -1,11 +1,12 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 import { INDICATORS, type Indicator, type IndicatorType } from './indicators.ts';
 import type { ThemeName } from './theme.ts';
 import { SMC_DEFAULT, type SmcOptions } from './smc.ts';
 import { STARTERS } from './styles.ts';
 import type { Source } from './symbols.ts';
 import type { Base } from './syncData.ts';
+import { reconcile, type Drawn } from './tabs.ts';
 import type { Alert, ChartStyle, Drawing, Layout, Position, Template, Timeframe, ToolId, Trade } from './types.ts';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
@@ -33,6 +34,52 @@ type Settings = {
   link: { key: string; rev: number; base: Base } | null;
   set: (p: Partial<Settings>) => void;
 };
+
+const NAME = 'wickwork', VERSION = 2;
+/** The saved copy as this tab last read or wrote it. If it differs now, another tab has written since. */
+let known: string | null = null, absorbing = false, warned = false, tellDrawn: (drawn: Drawn) => void = () => {};
+/** Takes in what other tabs changed. Every change here is saved at once, so nothing of this tab's own is waiting. */
+function absorb(raw: string) {
+  const before = known;
+  known = raw;
+  try {
+    const theirs = JSON.parse(raw) as StorageValue<Settings>;
+    if (theirs.version !== VERSION) return;
+    const first = useSettings.getInitialState(), last = before ? (JSON.parse(before) as StorageValue<Settings>).state : first;
+    const { next, drawn } = reconcile(useSettings.getState(), { ...first, ...last }, { ...first, ...theirs.state });
+    if (!Object.keys(next).length) return;
+    absorbing = true;
+    useSettings.setState(next as Partial<Settings>);
+    if (drawn.size) tellDrawn(drawn);
+  } catch (e) { console.error('Could not read the saved copy', e); } finally { absorbing = false; }
+}
+function shelf(): PersistStorage<Settings> | undefined {
+  try { if (typeof window === 'undefined' || !window.localStorage) return undefined; } catch { return undefined; }
+  return {
+    getItem: (name) => { known = localStorage.getItem(name); return known ? JSON.parse(known) : null; },
+    setItem: (name, value) => {
+      // Taking in another tab's changes is not a change to save. Answering would set the tabs off forever.
+      if (absorbing) return;
+      const raw = localStorage.getItem(name);
+      if (raw && raw !== known) { absorb(raw); value = { ...value, state: useSettings.getState() }; }
+      const text = JSON.stringify(value);
+      try { if (text !== raw) localStorage.setItem(name, text); known = text; warned = false; } catch {
+        if (!warned) useSession.getState().toast('Not saved', 'This browser has no room left or does not allow saving. New drawings will be lost when you refresh.');
+        warned = true;
+      }
+    },
+    removeItem: (name) => localStorage.removeItem(name),
+  };
+}
+/** Follows other tabs until the returned function is called. Told about drawings that arrive, so undo history can include them. */
+export function followTabs(onDrawn: (drawn: Drawn) => void) {
+  const look = () => { const raw = localStorage.getItem(NAME); if (raw && raw !== known) absorb(raw); }, heard = (e: StorageEvent) => { if (e.key === NAME) look(); };
+  tellDrawn = onDrawn;
+  // A sleeping tab hears nothing, so it also looks when it is opened again.
+  const back = () => { if (!document.hidden) look(); };
+  window.addEventListener('storage', heard); window.addEventListener('pageshow', back); document.addEventListener('visibilitychange', back); look();
+  return () => { window.removeEventListener('storage', heard); window.removeEventListener('pageshow', back); document.removeEventListener('visibilitychange', back); };
+}
 export const useSettings = create<Settings>()(persist((set) => ({
   symbol: 'BTCUSDT', tf: '1h', style: 'candles', magnet: false, log: false, percent: false, invert: false, countdown: true,
   theme: 'light', up: '', down: '', grid: true, watchWidth: 320, watchOpen: true, side: 'watch',
@@ -43,7 +90,7 @@ export const useSettings = create<Settings>()(persist((set) => ({
   stay: false, lockAll: false, hideAll: false, account: 10000, risk: 1, smc: SMC_DEFAULT, link: null,
   set,
 }), {
-  name: 'wickwork', version: 2,
+  name: NAME, version: VERSION, storage: shelf(),
   // Lines used to start at 2 px. The two built-in templates that still say so follow the new default.
   migrate: (old) => {
     const s = old as Settings;
