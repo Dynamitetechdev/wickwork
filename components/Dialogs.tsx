@@ -1,10 +1,11 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { adopt, loadCatalog, type Catalog } from '@/lib/feed';
 import { useMobile } from '@/lib/mobile';
 import { INDICATORS, type IndicatorType } from '@/lib/indicators';
 import { SMC_DEFAULT, SMC_PARTS, type SmcOptions } from '@/lib/smc';
 import { makeIndicator, useSession, useSettings } from '@/lib/store';
-import { SYMBOLS } from '@/lib/symbols';
+import { SYMBOLS, getSymbol, label, searchCrypto } from '@/lib/symbols';
 import { DRAW_COLORS, THEMES, ink } from '@/lib/theme';
 import Icon from './Icon';
 
@@ -49,30 +50,42 @@ export function Shell({ title, children, className, style }: { title: string; ch
   );
 }
 
+const KINDS = [['all', 'All'], ['perp', 'Crypto perpetuals'], ['spot', 'Crypto spot'], ['market', 'Forex, metals, indices']] as const;
 function SymbolDialog() {
   // On a phone the keyboard would cover most of the list, so it waits for a tap.
   const mobile = useMobile();
-  const [q, setQ] = useState(''), [at, setAt] = useState(0);
-  const watchlist = useSettings((s) => s.watchlist), set = useSettings((s) => s.set);
-  const hits = SYMBOLS.filter((s) => `${s.id} ${s.name} ${s.group}`.toLowerCase().includes(q.trim().toLowerCase()));
-  const open = (id: string) => { set({ symbol: id }); close(); };
+  const [q, setQ] = useState(''), [at, setAt] = useState(0), [kind, setKind] = useState<(typeof KINDS)[number][0]>('all'), [coins, setCoins] = useState<Catalog | 'wait' | 'failed'>('wait'), rows = useRef<HTMLUListElement>(null);
+  const watchlist = useSettings((s) => s.watchlist), set = useSettings((s) => s.set), typed = q.trim();
+  const load = () => { setCoins('wait'); loadCatalog().then(setCoins, () => setCoins('failed')); };
+  useEffect(load, []);
+  useEffect(() => { rows.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [at]);
+  const known = typeof coins === 'object' ? coins : null;
+  const hits = useMemo(() => {
+    const fits = (id: string) => kind === 'all' || (id.includes(':') ? kind === 'perp' : getSymbol(id).group === 'Crypto' ? kind === 'spot' : kind === 'market');
+    const own = SYMBOLS.filter((s) => typed.toLowerCase().split(/\s+/).every((w) => `${s.id} ${s.name} ${s.group}${s.source === 'binance' ? ' binance spot' : ''}`.toLowerCase().includes(w))).map((s) => s.id);
+    const all = (known?.ids ?? []).filter(fits), found = typed ? searchCrypto(all, typed) : kind === 'perp' || kind === 'spot' ? all.slice(0, 60) : [];
+    return [...new Set([...own.filter(fits), ...found])];
+  }, [typed, kind, known]);
+  const open = (id: string) => { adopt(id); set({ symbol: id }); close(); };
   return (
-    <Shell title="Symbols">
-      <input className="search" data-focus={mobile ? undefined : true} placeholder="Search by ticker or name" value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }}
+    <Shell title="Symbols" className="symbols">
+      <input className="search" data-focus={mobile ? undefined : true} placeholder="Search a coin, pair or exchange, such as hype bybit" value={q} onChange={(e) => { setQ(e.target.value); setAt(0); }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setAt(Math.min(at + 1, hits.length - 1)); }
           if (e.key === 'ArrowUp') { e.preventDefault(); setAt(Math.max(at - 1, 0)); }
-          if (e.key === 'Enter' && hits[at]) open(hits[at].id);
+          if (e.key === 'Enter' && hits[at]) open(hits[at]);
         }} />
-      <ul className="picks">
-        {hits.map((s, i) => {
-          const on = watchlist.includes(s.id);
-          return <li key={s.id} className={i === at ? 'at' : ''}>
-            <button className="pick" onClick={() => open(s.id)}><b>{s.id}</b><span>{s.name}</span></button>
-            <button className="btn small" onClick={() => set({ watchlist: on ? watchlist.filter((x) => x !== s.id) : [...watchlist, s.id] })}>{on ? 'Remove' : 'Add to list'}</button>
+      <div className="seg kinds" role="group" aria-label="Kind">{KINDS.map(([k, name]) => <button key={k} aria-pressed={kind === k} onClick={() => { setKind(k); setAt(0); }}>{name}</button>)}</div>
+      <p className="rule" role="status">{coins === 'wait' ? 'Loading crypto pairs…' : coins === 'failed' ? <>Couldn’t load the crypto list. <button className="link" onClick={load}>Try again</button></> : <>{known!.ids.length.toLocaleString()} crypto pairs to search.{known!.missing.length > 0 && ` ${known!.missing.join(' and ')} ${known!.missing.length > 1 ? 'are' : 'is'} not answering right now.`}</>}</p>
+      <ul className="picks" ref={rows}>
+        {hits.map((id, i) => {
+          const on = watchlist.includes(id);
+          return <li key={id} className={i === at ? 'at' : ''}>
+            <button className="pick" onClick={() => open(id)}><b>{label(id)}</b><span>{getSymbol(id).name}</span></button>
+            <button className="btn small" onClick={() => { adopt(id); set({ watchlist: on ? watchlist.filter((x) => x !== id) : [...watchlist, id] }); }}>{on ? 'Remove' : 'Add to list'}</button>
           </li>;
         })}
-        {!hits.length && <li className="empty">No symbol matches “{q}”.</li>}
+        {!hits.length && coins !== 'wait' && <li className="empty">No symbol matches “{typed}”.</li>}
       </ul>
     </Shell>
   );

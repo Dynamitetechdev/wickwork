@@ -1,12 +1,12 @@
 import type { ChartEngine } from '@/lib/engine';
 import type { CommandId } from '@/lib/keys';
 import { useSession, useSettings } from '@/lib/store';
-import { GROUPS, getSymbol } from '@/lib/symbols';
+import { GROUPS, getSymbol, label } from '@/lib/symbols';
 import { armTool } from './Toolbar';
 
 export function snapshot(engine: ChartEngine) {
   const { symbol, tf } = useSettings.getState(), a = document.createElement('a');
-  a.href = engine.screenshot().toDataURL('image/png'); a.download = `${symbol}-${tf}.png`; a.click();
+  a.href = engine.screenshot().toDataURL('image/png'); a.download = `${label(symbol)}-${tf}.png`; a.click();
 }
 /** Steps through the watchlist in the order it is shown. */
 function walk(by: 1 | -1) {

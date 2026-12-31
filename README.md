@@ -15,7 +15,7 @@ For the smoothest result use `npm run build && npm start`.
 - Yahoo is used for US30, US100, US500 and JP225 as futures, because the cash indices only trade a few hours a day. GER40 and UK100 have no free near-24-hour source, so they keep their overnight jumps until Capital.com is set up.
 - Yahoo Finance's unofficial chart endpoint, refreshed every 15 seconds. It may be delayed, and history is limited to about 7 days at 1m, 60 days at 5m/15m and 2 years at 1h/4h.
 
-Add symbols in `lib/symbols.ts`. Drawings, alerts and layout are saved in the browser.
+Crypto search covers Binance spot and the perpetuals on Binance, Bybit and KuCoin (`lib/exchanges.ts`). Exchanges refuse servers in some countries, so `vercel.json` runs the site's functions in Frankfurt. Add other symbols in `lib/symbols.ts`. Drawings, alerts and layout are saved in the browser.
 
 ## Keys
 

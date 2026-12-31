@@ -449,6 +449,18 @@ export function touches(d: Drawing, q: XY[], env: Env, a: XY, b: XY) {
   return shapesOf(d, q, env).some((s) => ('say' in s ? !!s.grab && s.x >= a.x && s.x <= b.x && s.y >= a.y && s.y <= b.y
     : s.at.some((p, i) => { const o = s.at[i ? i - 1 : s.close ? s.at.length - 1 : 0]; return !!clip(sub(o, a), sub(p, a), b.x - a.x, b.y - a.y) || (p.x >= a.x && p.x <= b.x && p.y >= a.y && p.y <= b.y); })));
 }
+/** Tools where the price of a point says nothing: marks in time, and loose text. */
+const PRICELESS = ['vline', 'daterange', 'fibtime', 'text', 'note', 'comment'];
+/** The prices a selected drawing marks on the price scale, each with its colour. */
+export function priceMarks(d: Drawing): { p: number; color: string }[] {
+  if (PRICELESS.includes(d.tool)) return [];
+  const own = ink(d.color);
+  if (d.tool === 'long' || d.tool === 'short') return d.pts.map(({ p }, i) => ({ p, color: [own, C.up, C.down][i] }));
+  let prices = [...new Set((d.tool === 'hline' ? d.pts.slice(0, 1) : d.pts).map((x) => x.p))];
+  // A long path would fill the scale, so only its highest and lowest are marked.
+  if (prices.length > 4) prices = [prices.reduce((a, b) => Math.max(a, b)), prices.reduce((a, b) => Math.min(a, b))];
+  return prices.map((p) => ({ p, color: own }));
+}
 /** Screen positions of the grab handles. */
 export function handles(d: Drawing, q: XY[], w: number): XY[] {
   if (d.locked || d.tool === 'brush' || d.tool === 'bars' || (TOOLS[d.tool].label === 'own' && q.length < 2)) return [];

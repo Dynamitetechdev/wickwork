@@ -6,7 +6,7 @@ import AlertOptions, { type Frequency } from '../AlertOptions';
 import { askToNotify } from '@/lib/notify';
 import { uid, useSession, useSettings } from '@/lib/store';
 import { familyOf } from '@/lib/styles';
-import { fmt, getSymbol } from '@/lib/symbols';
+import { fmt, fullLabel, getSymbol, label } from '@/lib/symbols';
 import { ink } from '@/lib/theme';
 import { GROUPS, PRESETS, TOOLS, TOOL_IDS, type GroupId } from '@/lib/tools';
 import type { Alert, ChartStyle, Timeframe } from '@/lib/types';
@@ -26,7 +26,7 @@ function Hub({ engine }: Props) {
   const { style, log, symbol, smc, set } = useSettings(), replay = useSession((s) => s.replay);
   const tile = (icon: string, name: string, act: () => void, on?: boolean) => <button className="tile" aria-pressed={on} onClick={act}><Icon name={icon} size={22} /><span>{name}</span></button>;
   const go = (dialog: ReturnType<typeof ses>['dialog']) => () => ses().set({ dialog }), run = (f: () => void) => () => { close(); f(); };
-  const shoot = () => { const a = document.createElement('a'); a.href = engine.screenshot().toDataURL('image/png'); a.download = `${symbol}.png`; a.click(); };
+  const shoot = () => { const a = document.createElement('a'); a.href = engine.screenshot().toDataURL('image/png'); a.download = `${label(symbol)}.png`; a.click(); };
   return <Shell title="Analyse">
     <div className="tiles">
       {tile('indicators', 'Indicators', go('indicators'))}
@@ -118,9 +118,9 @@ function AlertSheet() {
     askToNotify();
     const next: Alert = { id: old?.id ?? uid(), symbol, price: value, when, note: note.trim(), side: drawn || last === null || last === value ? null : last > value ? 'above' : 'below', firedAt: null, ...often, ...(drawn && { drawing: drawn, price: old!.price, note: old!.note }) };
     set({ alerts: old ? alerts.map((a) => (a.id === old.id ? next : a)) : [next, ...alerts] });
-    close(); ses().toast(old ? 'Alert saved' : 'Alert set', `${symbol} ${drawn ? `touches ${old!.note}` : `at ${fmt(value, digits)}`}. It works while Wickwork is open.`);
+    close(); ses().toast(old ? 'Alert saved' : 'Alert set', `${fullLabel(symbol)} ${drawn ? `touches ${old!.note}` : `at ${fmt(value, digits)}`}. It works while Wickwork is open.`);
   };
-  return <Shell title={`${old ? 'Edit' : 'New'} alert: ${symbol}`}><form className="alert-form" onSubmit={(e) => { e.preventDefault(); if (ok) save(); }}>
+  return <Shell title={`${old ? 'Edit' : 'New'} alert: ${label(symbol)}`}><form className="alert-form" onSubmit={(e) => { e.preventDefault(); if (ok) save(); }}>
     <p className="muted">{name}{last !== null && <>, now <span className="num">{fmt(last, digits)}</span></>}</p>
     {drawn ? <p>Touches {old!.note}</p> : <>
     <label className="field"><span>Price</span><input className="num" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>

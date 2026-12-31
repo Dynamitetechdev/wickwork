@@ -4,7 +4,8 @@ import type { ChartEngine } from '@/lib/engine';
 import { INDICATORS, type IndicatorType } from '@/lib/indicators';
 import { COMMANDS, HELD, rank, show, toolKeys } from '@/lib/keys';
 import { makeIndicator, useSession, useSettings } from '@/lib/store';
-import { SYMBOLS } from '@/lib/symbols';
+import { adopt, loadCatalog } from '@/lib/feed';
+import { SYMBOLS, getSymbol, label, searchCrypto } from '@/lib/symbols';
 import { PRESETS, TOOLS, TOOL_IDS } from '@/lib/tools';
 import { TIMEFRAMES, type Layout } from '@/lib/types';
 import { Shell } from './Dialogs';
@@ -28,9 +29,11 @@ function everything(engine: ChartEngine): Item[] {
   ];
 }
 function Quick({ engine }: Props) {
-  const [q, setQ] = useState(''), [at, setAt] = useState(0), list = useRef<HTMLUListElement>(null), all = useMemo(() => everything(engine), [engine]);
+  const [q, setQ] = useState(''), [at, setAt] = useState(0), list = useRef<HTMLUListElement>(null), all = useMemo(() => everything(engine), [engine]), [coins, setCoins] = useState<string[]>([]);
+  useEffect(() => { loadCatalog().then((c) => setCoins(c.ids), () => { /* everything else still works */ }); }, []);
   // With nothing typed it lists what has a shortcut, which is also a way to learn them.
-  const hits = q.trim() ? rank(all, (x) => x.name, q) : all.filter((x) => x.keys);
+  const pairs = useMemo(() => (q.trim() ? searchCrypto(coins.filter((id) => !SYMBOLS.some((s) => s.id === id)), q, 12) : []), [coins, q]);
+  const hits = q.trim() ? [...rank(all, (x) => x.name, q), ...pairs.map((id): Item => ({ id: `s-${id}`, name: `${label(id)} ${getSymbol(id).name}`, kind: 'Symbol', act: () => { adopt(id); useSettings.getState().set({ symbol: id }); } }))] : all.filter((x) => x.keys);
   const pick = (x: Item) => { close(); x.act(); };
   useEffect(() => { list.current?.children[at]?.scrollIntoView({ block: 'nearest' }); }, [at]);
   return <Shell title="Quick search">

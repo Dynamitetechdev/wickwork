@@ -302,8 +302,11 @@ export class ChartEngine {
       coordinate: () => (self.shown ? (self.main.priceToCoordinate(self.lastClose()) as number | null) ?? -100 : -100) + 18,
       backColor: () => C.muted, textColor: () => (light(C.muted) ? '#000000' : '#FFFFFF'),
     }];
+    // The top layer of the scale is painted after the live price and the crosshair label, so nothing covers a mark or pushes it off its line.
+    const marker = { draw: (target: any) => target.useMediaCoordinateSpace((s: any) => self.paintMarks(s.context, s.mediaSize.width, s.mediaSize.height)) };
+    const marks = [{ zOrder: () => 'top' as const, renderer: () => marker }];
     const primitive: ISeriesPrimitive<Time> = {
-      attached: (p) => { self.requestPaint = p.requestUpdate; }, detached: () => {}, paneViews: () => views, priceAxisViews: () => labels,
+      attached: (p) => { self.requestPaint = p.requestUpdate; }, detached: () => {}, paneViews: () => views, priceAxisViews: () => labels, priceAxisPaneViews: () => marks,
     };
     this.main.attachPrimitive(primitive);
   }
@@ -721,6 +724,28 @@ export class ChartEngine {
     return { t: this.timeOf(i), p: price };
   }
 
+  /** Exact prices of the selected drawing, on the price scale. */
+  private paintMarks(ctx: CanvasRenderingContext2D, w: number, h: number) {
+    if (!this.all.length) return;
+    const tall = 18, seen = new Set<string>(), format = this.main.priceFormatter();
+    const list = this.draw.marks().flatMap(({ p, color }) => {
+      const y = this.main.priceToCoordinate(p) as number | null, text = format.format(p), key = text + color;
+      if (y === null || y < 0 || y > h || seen.has(key)) return [];
+      seen.add(key);
+      return [{ y, text, color }];
+    }).sort((a, b) => a.y - b.y);
+    ctx.save(); ctx.font = `12px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    let floor = -Infinity;
+    for (const { y, text, color } of list) {
+      // Two prices closer together than a label is tall sit one under the other.
+      const at = Math.max(y, floor);
+      floor = at + tall + 1;
+      ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(0, at - tall / 2, w - 3, tall, [0, 2, 2, 0]); ctx.fill();
+      ctx.fillStyle = light(color) ? '#000000' : '#FFFFFF'; ctx.fillText(text, 9, at + 0.5, w - 14);
+    }
+    ctx.restore();
+  }
+
   private paintOverlay(ctx: CanvasRenderingContext2D, w: number, h: number) {
     if (!this.all.length) return;
     const env = this.env(w, h), { smc } = cfg.getState(), { pointer } = this.draw;
@@ -736,7 +761,7 @@ export class ChartEngine {
   env(w: number, h: number): Env {
     const scale = this.chart.timeScale(), { account, risk } = cfg.getState();
     return {
-      w, h, touch: this.draw.touch, digits: getSymbol(this.symbol).digits, bars: this.all, shown: this.shown, step: TF_SECONDS[this.tf], account, risk, dollars: /USDT?$|^(GOLD|SILVER)$/.test(this.symbol),
+      w, h, touch: this.draw.touch, digits: getSymbol(this.symbol).digits, bars: this.all, shown: this.shown, step: TF_SECONDS[this.tf], account, risk, dollars: /USD[TC]?(\.P)?$|^(GOLD|SILVER)$/.test(this.symbol),
       x: (i) => { const f = Math.floor(i), a = scale.logicalToCoordinate(f as any) ?? 0; return i === f ? a : a + ((scale.logicalToCoordinate((f + 1) as any) ?? 0) - a) * (i - f); },
       y: (p) => (this.main.priceToCoordinate(p) as number) ?? 0, index: (t) => this.indexOf(t),
     };

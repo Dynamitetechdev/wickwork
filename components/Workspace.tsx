@@ -9,7 +9,7 @@ import { prepareNotices } from '@/lib/notify';
 import { INDICATORS } from '@/lib/indicators';
 import { combo, commandFor, show, toolFor } from '@/lib/keys';
 import { useSession, useSettings } from '@/lib/store';
-import { everySeconds, fmt, getSymbol, sourceName } from '@/lib/symbols';
+import { everySeconds, fmt, fullLabel, getSymbol, label, sourceName, venue } from '@/lib/symbols';
 import { readLink, startSync } from '@/lib/sync';
 import { C, applyTheme, ink } from '@/lib/theme';
 import { TIMEFRAMES, type ChartStyle, type Timeframe } from '@/lib/types';
@@ -35,7 +35,7 @@ function TopBar({ engine }: { engine: ChartEngine }) {
   const { symbol, tf, style, log, percent, watchOpen, set } = useSettings(), replay = useSession((s) => s.replay), smc = useSettings((s) => s.smc.on), ses = useSession((s) => s.set);
   return <header className="top">
     <span className="brand wide2">Wickwork</span>
-    <button className="symbol" onClick={() => ses({ dialog: 'symbol' })} title="Change symbol"><Icon name="search" size={15} /><b>{symbol}</b></button>
+    <button className="symbol" onClick={() => ses({ dialog: 'symbol' })} title="Change symbol"><Icon name="search" size={15} /><b>{label(symbol)}</b>{venue(symbol) && <small className="muted">{venue(symbol)}</small>}</button>
     <div className="seg" role="group" aria-label="Timeframe">{TIMEFRAMES.map((t) => <button key={t} aria-pressed={t === tf} onClick={() => set({ tf: t })}>{t}</button>)}</div>
     <select aria-label="Chart type" value={style} onChange={(e) => set({ style: e.target.value as ChartStyle })}><option value="candles">Candles</option><option value="bars">Bars</option><option value="line">Line</option><option value="area">Area</option></select>
     <button className="btn" title="Indicators (/)" onClick={() => ses({ dialog: 'indicators' })}>Indicators</button>
@@ -181,7 +181,7 @@ export default function Workspace() {
   useEffect(() => { engine?.setCountdown(countdown); }, [engine, countdown]);
   useEffect(() => { engine?.setPointer(pointer); }, [engine, pointer]);
   const loud = ringing[0] && ringTitle(ringing[0]);
-  useEffect(() => { document.title = loud ? `🔔 ${loud}` : `${symbol} ${tf} · Wickwork`; }, [symbol, tf, loud]);
+  useEffect(() => { document.title = loud ? `🔔 ${loud}` : `${label(symbol)} ${tf} · Wickwork`; }, [symbol, tf, loud]);
 
   useEffect(() => {
     if (!engine) return;
@@ -242,8 +242,8 @@ export default function Workspace() {
         </div>
         {engine && (mobile ? <><Probe engine={engine} />{focus && <FocusExit />}</> : <><DrawingBar engine={engine} />{focus && <button className="btn wide-exit" title={`Show everything again (${show('Alt+Enter')})`} onClick={() => run('maximise', engine)}>Exit full chart</button>}</>)}
         {notice && <div className="float notice" role="status">{notice}<button className="icon" aria-label="Dismiss" onClick={() => useSession.getState().set({ notice: '' })}><Icon name="close" size={14} /></button></div>}
-        {status === 'loading' && <div className="cover">Loading {symbol}…</div>}
-        {status === 'error' && <div className="cover solid"><p>Couldn’t load {symbol} {tf}. {error}.</p><button className="btn primary" onClick={() => void engine?.load(symbol, tf)}>Try again</button></div>}
+        {status === 'loading' && <div className="cover">Loading {fullLabel(symbol)}…</div>}
+        {status === 'error' && <div className="cover solid"><p>Couldn’t load {fullLabel(symbol)} {tf}. {error}.</p><button className="btn primary" onClick={() => void engine?.load(symbol, tf)}>Try again</button></div>}
       </div>
       {engine && !mobile && <Ranges engine={engine} />}
       {engine && (mobile ? <ReplayBar engine={engine} /> : <Replay engine={engine} />)}

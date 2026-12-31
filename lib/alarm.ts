@@ -2,7 +2,7 @@ import { attached, checkAlert, checkDrawing, judge, judgeCloses } from './alerts
 import { fetchBars, onAnyTick } from './feed';
 import { notify, unnotify } from './notify';
 import { useSession, useSettings } from './store';
-import { fmt, getSymbol, type Source } from './symbols';
+import { fmt, fullLabel, getSymbol, type Source } from './symbols';
 import { nameOf } from './tools';
 import { TF_SECONDS, type Alert, type Drawing, type Timeframe } from './types';
 
@@ -56,7 +56,7 @@ export const stopRinging = (id: string) => { patchAlert(id, { ringing: undefined
 /** What an alert is about, for its message while it rings. */
 export function ringTitle(a: Alert) {
   const d = drawingOf(a);
-  return d ? `${a.symbol} reached ${nameOf(d)}` : `${a.symbol} ${a.repeat === 'close' ? 'closed past' : 'crossed'} ${fmt(a.price, getSymbol(a.symbol).digits)}`;
+  return d ? `${fullLabel(a.symbol)} reached ${nameOf(d)}` : `${fullLabel(a.symbol)} ${a.repeat === 'close' ? 'closed past' : 'crossed'} ${fmt(a.price, getSymbol(a.symbol).digits)}`;
 }
 function announce(a: Alert, title: string, body: string) {
   // A ringing alert has its own message with a Stop button.
@@ -80,7 +80,7 @@ function onPrice(id: string, price: number, source: Source) {
     if (a.repeat === 'close') closes.add(a.tf ?? '1h');
     const r = judge(a, d ? checkDrawing(a, d, price, Date.now() / 1000) : checkAlert(a, price), Date.now());
     if (r.next !== a) changed = true;
-    if (r.fired) said.push([r.next, d ? `${a.symbol} touched ${nameOf(d)}` : `${a.symbol} crossed ${fmt(a.price, digits)}`, (!d && a.note) || `Now ${fmt(price, digits)}`]);
+    if (r.fired) said.push([r.next, d ? `${fullLabel(a.symbol)} touched ${nameOf(d)}` : `${fullLabel(a.symbol)} crossed ${fmt(a.price, digits)}`, (!d && a.note) || `Now ${fmt(price, digits)}`]);
     return r.next;
   });
   if (changed) set({ alerts: next });
@@ -107,7 +107,7 @@ async function onClose(id: string, tf: Timeframe, source: Source) {
       const r = judgeCloses(a, bars, now, d);
       if (r.next !== a) changed = true;
       const where = d ? `${r.next.side === 'in' ? 'inside' : 'past'} ${nameOf(d)}` : `${r.next.side} ${fmt(a.price, digits)}`;
-      if (r.fired) said.push([r.next, `${id} ${tf} closed ${where}`, (!d && a.note) || `Closed at ${fmt(r.close, digits)}`]);
+      if (r.fired) said.push([r.next, `${fullLabel(id)} ${tf} closed ${where}`, (!d && a.note) || `Closed at ${fmt(r.close, digits)}`]);
       return r.next;
     });
     if (changed) set({ alerts: next });

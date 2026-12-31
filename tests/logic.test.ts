@@ -5,7 +5,7 @@ import { clock, aggregate, closedCount, foldPartial } from '../lib/bars.ts';
 import { compute, ema, rsi, sma, type IndicatorType, INDICATORS } from '../lib/indicators.ts';
 import { barExit, closePosition, openPosition, runBacktest, signals, STRATEGIES, type StrategyId } from '../lib/backtest.ts';
 import { bandAt, canAlert, candleStart, checkAlert, checkDrawing, describe, judge, judgeCloses } from '../lib/alerts.ts';
-import { dragHandle, handles, hitBody, labelAt, regress, reverse, shapesOf, tidy, touches, type Env } from '../lib/drawings.ts';
+import { dragHandle, handles, hitBody, labelAt, priceMarks, regress, reverse, shapesOf, tidy, touches, type Env } from '../lib/drawings.ts';
 import { detect, zoneStatus } from '../lib/smc.ts';
 import { PRESETS, TOOLS, TOOL_IDS } from '../lib/tools.ts';
 import { applyStyle, saveTemplate, styleOf } from '../lib/styles.ts';
@@ -246,4 +246,10 @@ test('a close alert ignores wicks and candles from before it was set', () => {
 });
 test('the countdown reads as time left', () => {
   assert.deepEqual([222, 48 * 60 + 22, 10102, 3600, 0, -4, 3 * 86400 + 4 * 3600].map(clock), ['03:42', '48:22', '02:48:22', '01:00:00', '00:00', '00:00', '3d 04h']);
+});
+
+test('a selected drawing marks its own prices on the scale', () => {
+  const at = (tool: string, ...p: number[]) => priceMarks({ id: 'x', tool, color: '#123456', width: 1, pts: p.map((v, i) => ({ t: i * 3600, p: v })) } as any).map((m) => m.p);
+  assert.deepEqual([at('hline', 87450.5), at('hseg', 5, 5), at('trend', 1, 2), at('long', 10, 14, 8), at('path', 3, 9, 4, 1, 5)], [[87450.5], [5], [1, 2], [10, 14, 8], [9, 1]]);
+  assert.deepEqual([at('vline', 5), at('text', 5), at('daterange', 1, 2)], [[], [], []]);
 });

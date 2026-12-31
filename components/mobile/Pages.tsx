@@ -3,7 +3,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import type { ChartEngine } from '@/lib/engine';
 import { onAnyTick, quoteOf, useQuote } from '@/lib/feed';
 import { useSession, useSettings } from '@/lib/store';
-import { GROUPS, SYMBOLS, fmt, getSymbol } from '@/lib/symbols';
+import { GROUPS, SYMBOLS, fmt, fullLabel, getSymbol, label } from '@/lib/symbols';
 import { stopRinging } from '@/lib/alarm';
 import { attached, describe } from '@/lib/alerts';
 import type { Alert } from '@/lib/types';
@@ -19,7 +19,7 @@ const newAlert = (symbol: string) => ses().set({ dialog: 'alert', editing: { sym
 const Quote = memo(function Quote({ id }: { id: string }) {
   const q = useQuote(id), s = getSymbol(id), price = useRef<HTMLElement>(null), change = q ? q.last - q.prev : 0;
   useEffect(() => { if (q?.dir) price.current?.animate([{ color: q.dir > 0 ? 'var(--up)' : 'var(--down)' }, { color: 'var(--text)' }], { duration: 700, easing: 'ease-out' }); }, [q]);
-  return <button className="quote" onClick={() => openChart(id)}><span><b>{id}</b><small>{s.name}</small></span>
+  return <button className="quote" onClick={() => openChart(id)}><span><b>{label(id)}</b><small>{s.name}</small></span>
     <span className="num"><b ref={price}>{q ? fmt(q.last, s.digits) : '–'}</b>{q && <small className={change >= 0 ? 'up' : 'down'}>{change >= 0 ? '+' : '−'}{fmt(Math.abs(change), s.digits)} {Math.abs((change / q.prev) * 100).toFixed(2)}%</small>}</span></button>;
 });
 
@@ -70,7 +70,7 @@ function Watch() {
   };
   return <><Head title={<button className="list-name" onClick={() => ses().set({ dialog: 'lists' })} aria-label={`${listName}, change watchlist`}><h1>{listName}</h1><Icon name="chevron" size={16} /></button>}>
     <button className="btn" aria-pressed={edit} onClick={() => setEdit(!edit)}>{edit ? 'Done' : 'Edit'}</button><button className="icon" aria-label="Add a symbol" onClick={() => ses().set({ dialog: 'symbol' })}><Icon name="plus" size={22} /></button></Head>
-    <div className="page-body"><ul>{watchlist.map((id, i) => <li key={id} style={order ? { transform: `translateY(${(shown.indexOf(id) - i) * ROW}px)`, transition: 'transform .15s' } : undefined}>{edit ? <div className="edit-row"><button className="icon" aria-label={`Remove ${id}`} onClick={() => remove(id)}><Icon name="trash" /></button><span><b>{id}</b><small>{getSymbol(id).name}</small></span>
+    <div className="page-body"><ul>{watchlist.map((id, i) => <li key={id} style={order ? { transform: `translateY(${(shown.indexOf(id) - i) * ROW}px)`, transition: 'transform .15s' } : undefined}>{edit ? <div className="edit-row"><button className="icon" aria-label={`Remove ${id}`} onClick={() => remove(id)}><Icon name="trash" /></button><span><b>{label(id)}</b><small>{getSymbol(id).name}</small></span>
       <button className="icon grip" aria-label={`Move ${id}. Use the arrow keys or drag`} onPointerDown={drag(id)} onKeyDown={(e) => { const by = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0; if (by) { e.preventDefault(); shift(id, by); } }}><Icon name="drag" size={20} /></button></div>
       : <Swipe actions={<><button className="alert" onClick={() => newAlert(id)}><Icon name="bell" />Alert</button><button className="remove" onClick={() => remove(id)}><Icon name="trash" />Remove</button></>}><Quote id={id} /></Swipe>}</li>)}</ul>
       {!shown.length ? <div className="blank"><p>This list is empty.</p><button className="btn primary" onClick={() => ses().set({ dialog: 'symbol' })}>Add symbols</button></div> : !edit && <p className="tip">Swipe a row left to set an alert or remove it.</p>}</div></>;
@@ -98,14 +98,14 @@ function Alerts({ engine }: Props) {
     openChart(a.symbol);
     if (d && here) engine.draw.locate(d);
   };
-  const row = (a: Alert) => <li key={a.id} className="alert-row"><button className="quote" onClick={() => open(a)}><span><b>{a.symbol}</b><small>{a.drawing ? `Touches ${a.note}` : <>{{ cross: 'Crosses', above: 'Goes above', below: 'Goes below' }[a.when]} <span className="num">{fmt(a.price, getSymbol(a.symbol).digits)}</span>{a.note && `, ${a.note}`}</>}</small><small>{describe(a)}</small>{(a.firedAt || a.lastAt) && <small>Fired {a.count && a.count > 1 ? `${a.count} times, last ` : ''}{at(a.firedAt ?? a.lastAt!)}</small>}</span></button>
+  const row = (a: Alert) => <li key={a.id} className="alert-row"><button className="quote" onClick={() => open(a)}><span><b>{fullLabel(a.symbol)}</b><small>{a.drawing ? `Touches ${a.note}` : <>{{ cross: 'Crosses', above: 'Goes above', below: 'Goes below' }[a.when]} <span className="num">{fmt(a.price, getSymbol(a.symbol).digits)}</span>{a.note && `, ${a.note}`}</>}</small><small>{describe(a)}</small>{(a.firedAt || a.lastAt) && <small>Fired {a.count && a.count > 1 ? `${a.count} times, last ` : ''}{at(a.firedAt ?? a.lastAt!)}</small>}</span></button>
     {a.drawing && <button className="icon" aria-label="Edit alert" onClick={() => ses().set({ dialog: 'alert', editing: { symbol: a.symbol, id: a.id } })}><Icon name="gear" /></button>}
     {a.ringing ? <button className="btn primary" onClick={() => stopRinging(a.id)}>Stop</button> : a.firedAt ? <button className="btn" onClick={() => patch(a.id, { firedAt: null, paused: undefined })}>Re-arm</button> : <button className="icon" aria-label={a.paused ? 'Resume alert' : 'Pause alert'} onClick={() => patch(a.id, { paused: !a.paused || undefined })}><Icon name={a.paused ? 'play' : 'pause'} /></button>}
     <button className="icon" aria-label="Delete alert" onClick={() => set({ alerts: saved.filter((x) => x.id !== a.id) })}><Icon name="trash" /></button></li>;
   const part = (name: string, list: Alert[]) => list.length > 0 && <section><h2>{name} ({list.length})</h2><ul>{list.map(row)}</ul></section>;
   return <><Head title="Alerts"><button className="icon" aria-label="New alert" onClick={() => newAlert(symbol)}><Icon name="plus" size={22} /></button></Head><div className="page-body">
     {part('Fired', all.filter((a) => a.firedAt))}{part('Active', all.filter((a) => !a.firedAt && !a.paused))}{part('Paused', all.filter((a) => !a.firedAt && a.paused))}
-    {!all.length && <div className="blank"><p>No alerts yet. Set one at a price, or hold a line or zone on the chart to be told when price gets there.</p><button className="btn primary" onClick={() => newAlert(symbol)}>New {symbol} alert</button></div>}
+    {!all.length && <div className="blank"><p>No alerts yet. Set one at a price, or hold a line or zone on the chart to be told when price gets there.</p><button className="btn primary" onClick={() => newAlert(symbol)}>New {label(symbol)} alert</button></div>}
     <p className="tip">Alerts are checked only while Wickwork is open. A phone may stop checking when you switch apps or lock the screen.</p></div></>;
 }
 

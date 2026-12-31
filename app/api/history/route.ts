@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { capitalBars, hasCapital } from '@/lib/capital';
+import { cryptoBars } from '@/lib/exchanges';
 import { findSymbol, type Source, type SymbolInfo } from '@/lib/symbols';
 import { aggregate, foldPartial } from '@/lib/bars';
 import { yahooChart } from '@/lib/yahoo';
@@ -9,15 +10,6 @@ const YAHOO: Record<Timeframe, [interval: string, range: string, tail: string]> 
   '1m': ['1m', '7d', '1d'], '5m': ['5m', '60d', '1d'], '15m': ['15m', '60d', '1d'], '30m': ['30m', '60d', '1d'],
   '1h': ['1h', '730d', '5d'], '2h': ['1h', '730d', '5d'], '4h': ['1h', '730d', '5d'], '1D': ['1d', 'max', '5d'], '1W': ['1wk', 'max', '1mo'],
 };
-
-async function binance(ticker: string, tf: Timeframe, before: number | null, limit: number): Promise<Bar[]> {
-  const q = new URLSearchParams({ symbol: ticker, interval: tf.toLowerCase(), limit: String(limit) });
-  if (before) q.set('endTime', String(before * 1000 - 1));
-  const res = await fetch(`https://data-api.binance.vision/api/v3/klines?${q}`, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
-  if (!res.ok) throw new Error(`Binance returned ${res.status}`);
-  const rows: [number, string, string, string, string, string][] = await res.json();
-  return rows.map((r) => ({ time: r[0] / 1000, open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[5] }));
-}
 
 async function yahoo(ticker: string, tf: Timeframe, tail: boolean): Promise<Bar[]> {
   const [interval, range, short] = YAHOO[tf];
@@ -39,7 +31,7 @@ async function yahoo(ticker: string, tf: Timeframe, tail: boolean): Promise<Bar[
 type Answer = { bars: Bar[]; source: Source; /** Whether asking for older bars can find any. */ more: boolean };
 /** `only` keeps a chart on the source it started with, since two sources never quite agree on price. */
 async function load(s: SymbolInfo, tf: Timeframe, before: number | null, tail: boolean, only: string | null): Promise<Answer> {
-  if (s.source === 'binance') { const bars = await binance(s.ticker, tf, before, tail ? 3 : 1000); return { bars, source: 'binance', more: bars.length >= 1000 }; }
+  if (s.source !== 'market') return { ...(await cryptoBars(s, tf, before, tail)), source: s.source };
   // Once Capital.com is set up it is the only source. An error with a retry beats a chart that quietly changes to other prices.
   if (only !== 'yahoo' && hasCapital()) { const bars = await capitalBars(s.epic!, tf, before, tail); return { bars, source: 'capital', more: bars.length > 0 }; }
   if (only === 'capital') throw new Error('Capital.com is not set up');

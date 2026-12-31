@@ -101,3 +101,4 @@
   .app.mobile.focus { padding-left: env(safe-area-inset-left); }
 }
 @media (prefers-reduced-motion: reduce) { .mobile dialog, .mobile .menu { animation: none; } .swipe-top { transition: none; } }
+.mobile .symbols .dialog > .kinds { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; flex-shrink: 0; } .mobile .symbols .dialog > .kinds button { flex: none; padding: 0 12px; }

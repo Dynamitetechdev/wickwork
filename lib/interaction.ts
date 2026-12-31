@@ -1,5 +1,5 @@
 import { canAlert } from './alerts.ts';
-import { dragHandle, erase, guide, handleCursor, handles, hitBody, paint, reverse, straighten, tidy, touches, type Env, type XY } from './drawings.ts';
+import { dragHandle, erase, guide, handleCursor, handles, hitBody, paint, priceMarks, reverse, straighten, tidy, touches, type Env, type XY } from './drawings.ts';
 import type { ChartEngine } from './engine.ts';
 import { atr } from './indicators.ts';
 import { MAC, modKey } from './keys.ts';
@@ -154,7 +154,7 @@ export class DrawingController {
 
   // ---------- alerts, movement and view ----------
 
-  alertable(d: Drawing) { return canAlert(d, getSymbol(this.e.symbol).source === 'binance'); }
+  alertable(d: Drawing) { return canAlert(d, getSymbol(this.e.symbol).group === 'Crypto'); }
   addAlert(d: Drawing) {
     const { alerts, set } = cfg.getState();
     set({ alerts: [{ id: uid(), symbol: this.e.symbol, price: d.pts[0].p, when: 'cross', note: nameOf(d), side: null, firedAt: null, drawing: d.id }, ...alerts] });
@@ -538,10 +538,21 @@ export class DrawingController {
 
   // ---------- painting ----------
 
-  paint(ctx: CanvasRenderingContext2D, env: Env) {
-    const g = this.drag, sel = ses.getState().selected, moving = new Map<string, Drawing>();
+  /** What is on the chart right now, with anything being dragged where the pointer has it. */
+  private current() {
+    const g = this.drag, moving = new Map<string, Drawing>();
     if (g?.kind === 'move' && !g.clone) for (const m of g.items) moving.set(m.d.id, m.d); else if (g?.kind === 'reshape') moving.set(g.d.id, g.d);
-    const list = this.visible().map((d) => moving.get(d.id) ?? d), box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+    return this.visible().map((d) => moving.get(d.id) ?? d);
+  }
+  /** Prices to mark on the price scale while something is selected. A copy being dragged out is marked instead of its original. */
+  marks() {
+    const g = this.drag, sel = ses.getState().selected;
+    if (!sel.length) return [];
+    return (g?.kind === 'move' && g.clone && g.moved ? g.items.map((m) => m.d) : this.current().filter((d) => sel.includes(d.id))).flatMap(priceMarks);
+  }
+
+  paint(ctx: CanvasRenderingContext2D, env: Env) {
+    const g = this.drag, sel = ses.getState().selected, list = this.current(), box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
     for (const d of [...list, ...(g?.kind === 'move' && g.clone && g.moved ? g.items.map((m) => m.d) : []), this.draft, this.measure]) {
       const q = d && this.e.xy(d);
       if (!d || !q) continue;

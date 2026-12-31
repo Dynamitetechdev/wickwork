@@ -2,7 +2,7 @@
 import { memo, useEffect, useRef } from 'react';
 import { useQuote } from '@/lib/feed';
 import { useSession, useSettings } from '@/lib/store';
-import { GROUPS, fmt, getSymbol, sourceName } from '@/lib/symbols';
+import { GROUPS, fmt, getSymbol, label, sourceName, venue } from '@/lib/symbols';
 import type { ChartEngine } from '@/lib/engine';
 import Icon from './Icon';
 import Objects from './Objects';
@@ -20,7 +20,7 @@ const Row = memo(function Row({ id, active }: { id: string; active: boolean }) {
   return (
     <li ref={row} className={active ? 'row active' : 'row'}>
       <button className="row-main" onClick={() => useSettings.getState().set({ symbol: id })} title={s.name}>
-        <b>{id}</b>
+        <b>{label(id)}{venue(id) && <small>{venue(id)}</small>}</b>
         <span className="num" ref={price}>{q ? fmt(q.last, s.digits) : '–'}</span>
         <span className={`num ${tone}`}>{q ? `${change >= 0 ? '+' : '−'}${fmt(Math.abs(change), s.digits)}` : ''}</span>
         <span className={`num ${tone}`}>{q ? `${change >= 0 ? '+' : '−'}${Math.abs((change / q.prev) * 100).toFixed(2)}%` : ''}</span>
@@ -36,10 +36,10 @@ function Details({ id }: { id: string }) {
   const q = useQuote(id), s = getSymbol(id), change = q ? q.last - q.prev : 0;
   return (
     <section className="details" aria-label={`${id} details`}>
-      <h2>{id}</h2><p className="muted">{s.name}</p>
+      <h2>{label(id)}</h2><p className="muted">{s.name}</p>
       {q && <><p className="big-price num">{fmt(q.last, s.digits)}</p>
         <p className={`num ${change >= 0 ? 'up' : 'down'}`}>{change >= 0 ? '+' : '−'}{fmt(Math.abs(change), s.digits)} ({((change / q.prev) * 100).toFixed(2)}%)</p></>}
-      <p className="muted">{s.source === 'binance' ? 'Binance spot, live, 24 h change' : !q ? '' : q.source === 'capital' ? 'Capital.com, every 5 s' : `${sourceName(id, q.source)}, every 15 s, may be delayed`}</p>
+      <p className="muted">{s.source === 'binance' ? 'Binance spot, live, 24 h change' : !q ? '' : s.group === 'Crypto' ? `${sourceName(id, q.source)}, every 3 s, 24 h change` : q.source === 'capital' ? 'Capital.com, every 5 s' : `${sourceName(id, q.source)}, every 15 s, may be delayed`}</p>
     </section>
   );
 }

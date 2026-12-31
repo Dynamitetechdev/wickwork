@@ -9,7 +9,7 @@ import { useMobile } from '@/lib/mobile';
 import { askToNotify } from '@/lib/notify';
 import { lastPrice, useQuote } from '@/lib/feed';
 import { START_BALANCE, uid, useSession, useSettings } from '@/lib/store';
-import { fmt, getSymbol } from '@/lib/symbols';
+import { fmt, fullLabel, getSymbol, label } from '@/lib/symbols';
 import { C, FONT, alpha } from '@/lib/theme';
 import type { Alert, Trade } from '@/lib/types';
 import AlertOptions, { type Frequency } from './AlertOptions';
@@ -92,7 +92,7 @@ function Backtest({ engine }: Props) {
         </dl>
         <p className="rule">{res.bars.toLocaleString('en-US')} {tf} bars, {when(res.from).slice(0, 10)} to {when(res.to).slice(0, 10)}. Entries fill at the next bar’s open. If a bar touches both stop and target, the stop counts.</p>
         {res.trades.length ? <><Equity data={res.equity} /><Trades trades={res.trades} engine={engine} digits={getSymbol(symbol).digits} /></> : <p className="empty">This setup never triggered. Try more history or shorter lengths.</p>}
-      </div> : <p className="empty">Run a strategy on {symbol} {tf} to see its results here and its trades on the chart.</p>}
+      </div> : <p className="empty">Run a strategy on {fullLabel(symbol)} {tf} to see its results here and its trades on the chart.</p>}
     </div>
   );
 }
@@ -132,8 +132,8 @@ function Alerts() {
   };
   return <div className="bt">
     <form onSubmit={(e) => { e.preventDefault(); save(); }}>
-      {old?.drawing ? <p className="wide">{symbol} touches {old.note}</p> : <>
-        <label className="field"><span>{symbol} price</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+      {old?.drawing ? <p className="wide">{fullLabel(symbol)} touches {old.note}</p> : <>
+        <label className="field"><span>{label(symbol)} price</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
         <label className="field"><span>Alert when price</span><select value={dir} onChange={(e) => setDir(e.target.value as Alert['when'])}><option value="cross">Crosses either way</option><option value="above">Crosses above</option><option value="below">Crosses below</option></select></label></>}
       <AlertOptions value={often} tf={tf} set={setOften} />
       {!old?.drawing && <label className="field wide"><span>Note (optional)</span><input value={note} maxLength={60} onChange={(e) => setNote(e.target.value)} /></label>}
@@ -143,7 +143,7 @@ function Alerts() {
     </form>
     <ul className="alerts">
       {alerts.map((a) => <li key={a.id} className={a.firedAt ? 'fired' : ''}>
-        <button className="pick" onClick={() => set({ symbol: a.symbol })}><b>{a.symbol}</b><span>{a.drawing ? `touches ${a.note}` : <>{{ cross: 'crosses', above: 'crosses above', below: 'crosses below' }[a.when]} {fmt(a.price, getSymbol(a.symbol).digits)}{a.note && `, ${a.note}`}</>}<small>{describe(a)}</small></span></button>
+        <button className="pick" onClick={() => set({ symbol: a.symbol })}><b>{fullLabel(a.symbol)}</b><span>{a.drawing ? `touches ${a.note}` : <>{{ cross: 'crosses', above: 'crosses above', below: 'crosses below' }[a.when]} {fmt(a.price, getSymbol(a.symbol).digits)}{a.note && `, ${a.note}`}</>}<small>{describe(a)}</small></span></button>
         {a.ringing ? <button className="btn small primary" onClick={() => stopRinging(a.id)}>Stop ringing</button>
           : a.firedAt ? <><small>Fired {when(a.firedAt / 1000)} UTC</small><button className="btn small" onClick={() => patchAlert(a.id, { firedAt: null, side: null })}>Re-arm</button></>
           : a.paused ? <button className="btn small" onClick={() => patchAlert(a.id, { paused: undefined, side: null, seen: undefined })}>Resume</button>
